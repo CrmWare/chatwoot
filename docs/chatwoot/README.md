@@ -28,6 +28,14 @@ Cada alteração aceite que se afaste do upstream entra no [registo de desvios](
 | O que temos instalado? | [instalacao.md](instalacao.md) — edição, versão, revisão de referência upstream, modelo de instalação, integrações |
 | O que condiciona a próxima atualização? | [atualizacao.md](atualizacao.md) — registo de desvios, decisões, procedimento e testes de atualização, questões em aberto |
 
+### Trabalho em curso
+
+| Tema | Desenho | Plano | Issue |
+|---|---|---|---|
+| Instância de avaliação em `platform.staging.i3m.pt` (janela 26/11–10/12) | [spec](specs/2026-11-26-i3m-staging-design.md) | [plano](plans/2026-11-26-i3m-staging.md) | [#1](https://github.com/CrmWare/chatwoot/issues/1) |
+
+Ficheiros de deploy: `crmware/deploy/i3m/` (verificação estática: `bash crmware/deploy/i3m/check.sh`).
+
 ### Referência rápida
 
 - **Revisão upstream de referência:** `upstream/develop` @ `73df3a6103` (2026-11-26); release mais próxima `v4.20.1`. Detalhe e forma de recalcular em [instalacao.md § 2](instalacao.md#2-revisão-presente-no-repositório).
