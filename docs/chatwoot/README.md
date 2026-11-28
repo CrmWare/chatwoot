@@ -36,6 +36,8 @@ Cada alteração aceite que se afaste do upstream entra no [registo de desvios](
 
 Ficheiros de deploy: `crmware/deploy/i3m/` (verificação estática: `bash crmware/deploy/i3m/check.sh`).
 
+Resultados dos testes de avaliação (isolamento de agentes, devolução ao bot, rascunho como nota privada, referência de anúncios, email de portal, configuração do Gmail): [testes/2026-11-28-avaliacao-i3m.md](testes/2026-11-28-avaliacao-i3m.md). Scripts repetíveis em `crmware/tests/i3m/`.
+
 ### Referência rápida
 
 - **Revisão upstream de referência:** `upstream/develop` @ `73df3a6103` (2026-11-26); release mais próxima `v4.20.1`. Detalhe e forma de recalcular em [instalacao.md § 2](instalacao.md#2-revisão-presente-no-repositório).
