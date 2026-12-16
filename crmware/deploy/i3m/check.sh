@@ -82,7 +82,7 @@ docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" "$CADDY_IMAGE" \
   caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 || fail "Caddyfile does not validate"
 pass "Caddyfile valid"
 
-for secret in SECRET_KEY_BASE REDIS_PASSWORD POSTGRES_PASSWORD; do
+for secret in SECRET_KEY_BASE REDIS_PASSWORD POSTGRES_PASSWORD ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT; do
   grep -qE "^${secret}=$" .env.example || fail ".env.example must declare $secret with an empty value"
 done
 grep -qx 'FORCE_SSL=true' .env.example || fail ".env.example must set FORCE_SSL=true"
