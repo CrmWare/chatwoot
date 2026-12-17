@@ -443,6 +443,70 @@ RSpec.describe 'CrmWare logs without content or contact identifiers', :aggregate
     end
   end
 
+  describe 'a job that raises under Sidekiq' do
+    let(:channel) { create(:channel_whatsapp, account: account, provider: 'whatsapp_cloud', sync_templates: false, validate_provider_config: false) }
+    let(:params) do
+      {
+        object: 'whatsapp_business_account', phone_number: channel.phone_number,
+        entry: [{ changes: [{ value: {
+          metadata: { phone_number_id: channel.provider_config['phone_number_id'], display_phone_number: channel.phone_number.delete('+') },
+          contacts: [{ profile: { name: sender_marker }, wa_id: sender_phone }],
+          messages: [{ from: sender_phone, id: 'wamid.teste-4', timestamp: Time.current.to_i.to_s, type: 'text', text: { body: content_marker } }]
+        } }] }]
+      }
+    end
+
+    around do |example|
+      sidekiq_logger = Sidekiq.default_configuration.logger
+      Sidekiq.default_configuration.logger = ActiveSupport::Logger.new(log_io, level: Logger::INFO)
+      example.run
+    ensure
+      Sidekiq.default_configuration.logger = sidekiq_logger
+    end
+
+    # A real PG::UniqueViolation: its DETAIL line carries the source id, here the phone.
+    def unique_violation
+      existing = create(:contact_inbox, inbox: channel.inbox, contact: create(:contact, account: account), source_id: sender_phone)
+      ContactInbox.transaction(requires_new: true) do
+        ContactInbox.new(contact: existing.contact, inbox: channel.inbox, source_id: sender_phone).save!(validate: false)
+      end
+    rescue ActiveRecord::RecordNotUnique => e
+      e
+    end
+
+    it 'logs the failure with the job class, ids and exception class only' do
+      error = unique_violation
+      expect(error.message).to include(sender_phone)
+      allow(Whatsapp::IncomingMessageWhatsappCloudService).to receive(:new).and_raise(error)
+      job_data = Webhooks::WhatsappEventsJob.new(params).serialize
+      job_hash = { 'class' => 'Sidekiq::ActiveJob::Wrapper', 'wrapped' => 'Webhooks::WhatsappEventsJob', 'queue' => 'low',
+                   'args' => [job_data], 'jid' => 'jid-teste', 'retry' => true }
+
+      # What Sidekiq::Processor does: run the wrapper, then hand the exception to the error handlers.
+      expect { Sidekiq::ActiveJob::Wrapper.new.perform(job_data) }.to raise_error(ActiveRecord::RecordNotUnique)
+      Sidekiq.default_configuration.handle_exception(error, { context: 'Job raised exception', job: job_hash })
+
+      expect(log).to include('Error performing Webhooks::WhatsappEventsJob').and include('ActiveRecord::RecordNotUnique')
+      expect(log).to match(/Job raised exception.*Webhooks::WhatsappEventsJob.*jid-teste.*#{job_data['job_id']}.*ActiveRecord::RecordNotUnique/)
+      expect_clean_log
+    end
+
+    it 'sends Sentry no job arguments' do
+      require 'sentry-ruby'
+      event = Sentry::ErrorEvent.new(configuration: Sentry::Configuration.new)
+      event.contexts = { sidekiq: { 'context' => 'Job raised exception', 'class' => 'Sidekiq::ActiveJob::Wrapper',
+                                    'wrapped' => 'Webhooks::WhatsappEventsJob', 'queue' => 'low', 'jid' => 'jid-teste',
+                                    'args' => [Webhooks::WhatsappEventsJob.new(params).serialize] } }
+      event.extra = { active_job: 'Webhooks::WhatsappEventsJob', arguments: [params], job_id: 'job-teste' }
+
+      scrubbed = SentryJobScrubber.call(event, {})
+
+      expect(scrubbed.contexts[:sidekiq]).to include('wrapped' => 'Webhooks::WhatsappEventsJob', 'jid' => 'jid-teste')
+      expect(scrubbed.extra).to include(active_job: 'Webhooks::WhatsappEventsJob', job_id: 'job-teste')
+      expect(scrubbed.to_hash.to_json).not_to match(/zqx|912000555/i)
+    end
+  end
+
   describe 'Captain audio transcription' do
     it 'makes no HTTP request when transcription is off for the account' do
       account.enable_features!('captain_integration')

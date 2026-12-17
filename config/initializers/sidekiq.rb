@@ -16,6 +16,20 @@ class ChatwootDequeuedLogger
   end
 end
 
+# CrmWare (i3m #62): Sidekiq's default error handler logs the job hash (the job arguments) and the exception
+# message, which carry message content and contact identifiers. This one keeps the job class, ids and exception class.
+class ChatwootRedactedErrorHandler
+  def call(error, context, config = Sidekiq.default_configuration)
+    job = context[:job] || {}
+    payload = Array(job['args']).first
+    job_id = payload['job_id'] if payload.is_a?(Hash)
+    config.logger.warn("#{context[:context]} class=#{job['wrapped'] || job['class']} jid=#{job['jid']} job_id=#{job_id} error=#{error.class.name}")
+  end
+end
+
+Sidekiq.default_configuration.error_handlers.delete(Sidekiq::Config::ERROR_HANDLER)
+Sidekiq.default_configuration.error_handlers.unshift(ChatwootRedactedErrorHandler.new)
+
 Sidekiq.configure_server do |config|
   config.redis = Redis::Config.app
 
