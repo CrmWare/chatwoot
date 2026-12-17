@@ -11,16 +11,17 @@ class RedactedJobError < StandardError
   end
 end
 
+# enqueue, enqueue_at and perform read payload[:exception_object]; enqueue_retry, retry_stopped and discard read payload[:error].
 module RedactedJobExceptionLogging
+  ERROR_KEYS = %i[exception_object error].freeze
+
   %i[enqueue enqueue_at perform enqueue_retry retry_stopped discard].each do |event_name|
     define_method(event_name) do |event|
-      error = event.payload[:exception_object]
-      return super(event) if error.nil?
-
-      event.payload[:exception_object] = RedactedJobError.new(error)
+      originals = event.payload.slice(*ERROR_KEYS).compact
+      originals.each { |key, error| event.payload[key] = RedactedJobError.new(error) }
       super(event)
     ensure
-      event.payload[:exception_object] = error if error
+      originals&.each { |key, error| event.payload[key] = error }
     end
   end
 end

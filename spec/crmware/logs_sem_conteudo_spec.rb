@@ -491,6 +491,56 @@ RSpec.describe 'CrmWare logs without content or contact identifiers', :aggregate
       expect_clean_log
     end
 
+    context 'with Active Job retries and discards' do
+      let(:failing_job) do
+        Class.new(ApplicationJob) do
+          cattr_accessor :error
+          retry_on ActiveRecord::RecordNotUnique, wait: 0, attempts: 2
+
+          def perform(_payload)
+            raise self.class.error
+          end
+        end
+      end
+      let(:discarded_job) do
+        Class.new(ApplicationJob) do
+          cattr_accessor :error
+          discard_on ActiveRecord::RecordNotUnique
+
+          def perform(_payload)
+            raise self.class.error
+          end
+        end
+      end
+
+      before do
+        stub_const('CrmwareRetryProbeJob', failing_job)
+        stub_const('CrmwareDiscardProbeJob', discarded_job)
+      end
+
+      it 'logs a retry and its exhaustion without the exception message' do
+        CrmwareRetryProbeJob.error = unique_violation
+        expect(CrmwareRetryProbeJob.error.message).to include(sender_phone)
+
+        expect { perform_enqueued_jobs(only: CrmwareRetryProbeJob) { CrmwareRetryProbeJob.perform_later(content_marker) } }
+          .to raise_error(Exception) # the test adapter wraps the exhausted RecordNotUnique
+
+        expect(log).to match(/Retrying CrmwareRetryProbeJob .*ActiveRecord::RecordNotUnique/)
+        expect(log).to match(/Stopped retrying CrmwareRetryProbeJob .*ActiveRecord::RecordNotUnique/)
+        expect_clean_log
+      end
+
+      it 'logs a discard without the exception message' do
+        CrmwareDiscardProbeJob.error = unique_violation
+        CrmwareDiscardProbeJob.perform_later(content_marker)
+
+        perform_enqueued_jobs(only: CrmwareDiscardProbeJob)
+
+        expect(log).to match(/Discarded CrmwareDiscardProbeJob .*ActiveRecord::RecordNotUnique/)
+        expect_clean_log
+      end
+    end
+
     it 'sends Sentry no job arguments' do
       require 'sentry-ruby'
       event = Sentry::ErrorEvent.new(configuration: Sentry::Configuration.new)
