@@ -29,6 +29,14 @@ check "checkout does not persist credentials" eq '.jobs[].steps[0].with' '{"pers
 check "build step: push true, tag ghcr.io/crmware/chatwoot:<ref_name>, no cache, no extra inputs" eq \
   '[.jobs[].steps[] | select(.id == "build") | .with]' \
   '[{"context":".","file":"docker/Dockerfile","platforms":"linux/amd64","provenance":false,"push":true,"tags":"ghcr.io/crmware/chatwoot:${{ github.ref_name }}"}]'
+check "top-level keys are exactly name, on, permissions, jobs" eq 'keys | sort' '["jobs","name","on","permissions"]'
+check "one job; its keys are exactly env, runs-on, steps" bash -c '[ "$(yq ".jobs | keys | length" "$0")" = 1 ] && [ "$(yq -o=json -I=0 ".jobs[] | keys | sort" "$0")" = "[\"env\",\"runs-on\",\"steps\"]" ]' "$f"
+check "runs-on is exactly ubuntu-latest (no self-hosted)" eq '.jobs[] | ."runs-on"' '"ubuntu-latest"'
+check "each step has exactly the expected keys" eq '[.jobs[].steps[] | keys | sort]' \
+  '[["name","uses","with"],["name","run"],["name","uses"],["name","uses","with"],["id","name","uses","with"],["env","name","run"]]'
+check "login with is exactly registry, username, password" eq '.jobs[].steps[] | select(.uses != null and (.uses | test("docker/login-action"))) | .with' \
+  '{"registry":"ghcr.io","username":"${{ github.actor }}","password":"${{ secrets.GITHUB_TOKEN }}"}'
+check "summary step env is exactly DIGEST and TAG" eq '.jobs[].steps[-1].env' '{"DIGEST":"${{ steps.build.outputs.digest }}","TAG":"${{ github.ref_name }}"}'
 check "image env is ghcr.io/crmware/chatwoot" eq '.jobs[].env' '{"IMAGE":"ghcr.io/crmware/chatwoot"}'
 check "builds docker/Dockerfile" eq '[.jobs[].steps[] | .with.file | select(. != null)]' '["docker/Dockerfile"]'
 check "publishes to ghcr.io/crmware/chatwoot" grep -q 'ghcr.io/crmware/chatwoot' "$f"
