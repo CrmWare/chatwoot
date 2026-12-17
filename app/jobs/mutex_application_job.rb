@@ -46,8 +46,8 @@ class MutexApplicationJob < ApplicationJob
 
   private
 
-  def log_attempt(lock_key, executions)
-    Rails.logger.info "[#{self.class.name}] Acquired lock for: #{lock_key} on attempt #{executions}"
+  def log_attempt(_lock_key, executions)
+    Rails.logger.info "[#{self.class.name}] Acquired lock on attempt #{executions}"
   end
 
   def handle_error(err, lock_manager, lock_key)
@@ -55,8 +55,8 @@ class MutexApplicationJob < ApplicationJob
     raise err
   end
 
-  def handle_failed_lock_acquisition(lock_key)
-    Rails.logger.warn "[#{self.class.name}] Failed to acquire lock on attempt #{executions}: #{lock_key}"
-    raise LockAcquisitionError, "Failed to acquire lock for key: #{lock_key}"
+  def handle_failed_lock_acquisition(_lock_key)
+    Rails.logger.warn "[#{self.class.name}] Failed to acquire lock on attempt #{executions}"
+    raise LockAcquisitionError, "Failed to acquire lock for #{self.class.name}"
   end
 end

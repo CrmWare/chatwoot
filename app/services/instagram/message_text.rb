@@ -40,7 +40,6 @@ class Instagram::MessageText < Instagram::BaseMessageText
   def handle_error_response(response, ig_scope_id)
     parsed_response = response.parsed_response
     parsed_response = JSON.parse(parsed_response) if parsed_response.is_a?(String)
-    error_message = parsed_response.dig('error', 'message')
     error_code = parsed_response.dig('error', 'code')
 
     # https://developers.facebook.com/docs/messenger-platform/error-codes
@@ -68,10 +67,10 @@ class Instagram::MessageText < Instagram::BaseMessageText
     # We can safely create an unknown contact, similar to error 9010
     return unknown_user(ig_scope_id) if error_code == 100
 
-    Rails.logger.warn("[InstagramUserFetchError]: account_id #{@inbox.account_id} inbox_id #{@inbox.id} ig_scope_id #{ig_scope_id}")
-    Rails.logger.warn("[InstagramUserFetchError]: #{error_message} #{error_code}")
+    error_subcode = parsed_response.dig('error', 'error_subcode')
+    Rails.logger.warn("[InstagramUserFetchError]: account_id #{@inbox.account_id} inbox_id #{@inbox.id} code #{error_code} subcode #{error_subcode}")
 
-    exception = StandardError.new("#{error_message} (Code: #{error_code}, IG Scope ID: #{ig_scope_id})")
+    exception = StandardError.new("Instagram user fetch failed (Code: #{error_code}, Subcode: #{error_subcode})")
     ChatwootExceptionTracker.new(exception, account: @inbox.account).capture_exception
 
     # Explicitly return empty hash for any unhandled error codes

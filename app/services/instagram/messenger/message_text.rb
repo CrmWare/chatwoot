@@ -29,7 +29,7 @@ class Instagram::Messenger::MessageText < Instagram::BaseMessageText
     # who has never messaged this Instagram account before.
     # We can safely ignore this error as per Facebook documentation.
     if error.message.include?('230')
-      Rails.logger.warn error
+      Rails.logger.warn("[Instagram User Consent Required]: account_id #{@inbox.account_id} inbox_id #{@inbox.id} code #{error_code(error)}")
       return
     end
 
@@ -37,15 +37,23 @@ class Instagram::Messenger::MessageText < Instagram::BaseMessageText
     # This occurs when trying to fetch an Instagram user that doesn't exist or is not accessible
     # We can safely ignore this error and return empty result
     if error.message.include?('9010')
-      Rails.logger.warn("[Instagram User Not Found]: account_id #{@inbox.account_id} inbox_id #{@inbox.id}")
-      Rails.logger.warn("[Instagram User Not Found]: #{error.message}")
-      Rails.logger.warn("[Instagram User Not Found]: #{error}")
+      Rails.logger.warn("[Instagram User Not Found]: account_id #{@inbox.account_id} inbox_id #{@inbox.id} code #{error_code(error)}")
       return
     end
 
-    Rails.logger.warn("[FacebookUserFetchClientError]: account_id #{@inbox.account_id} inbox_id #{@inbox.id}")
-    Rails.logger.warn("[FacebookUserFetchClientError]: #{error.message}")
-    ChatwootExceptionTracker.new(error, account: @inbox.account).capture_exception
+    Rails.logger.warn("[FacebookUserFetchClientError]: account_id #{@inbox.account_id} inbox_id #{@inbox.id} code #{error_code(error)}")
+    ChatwootExceptionTracker.new(redacted_error(error), account: @inbox.account).capture_exception
+  end
+
+  # Meta error messages can carry the IGSID, so only the class and the codes leave this service.
+  def error_code(error)
+    error.try(:fb_error_code)
+  end
+
+  def redacted_error(error)
+    redacted = StandardError.new("#{error.class.name} (Code: #{error_code(error)}, Subcode: #{error.try(:fb_error_subcode)})")
+    redacted.set_backtrace(error.backtrace)
+    redacted
   end
 
   def create_message

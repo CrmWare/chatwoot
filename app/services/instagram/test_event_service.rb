@@ -4,7 +4,7 @@ class Instagram::TestEventService
   end
 
   def perform
-    Rails.logger.info("Processing Instagram test webhook event, #{@messaging}")
+    Rails.logger.info('Processing Instagram test webhook event')
 
     return false unless test_webhook_event?
 

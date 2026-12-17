@@ -131,10 +131,10 @@ class Whatsapp::UserIdRotationService
     inbox.contact_inboxes.where(source_id: phone_source_id).where.not(contact_id: contact.id).first
   end
 
-  def handle_phone_contact_collision(contact, conflicting_contact, phone_number)
+  def handle_phone_contact_collision(contact, conflicting_contact, _phone_number)
     clear_stale_phone_number(contact)
     Rails.logger.warn(
-      "[WHATSAPP] identity rotation: #{phone_number} already belongs to contact #{conflicting_contact.id} " \
+      "[WHATSAPP] identity rotation: the new phone already belongs to contact #{conflicting_contact.id} " \
       "in account #{contact.account_id}; cleared the previous phone from contact #{contact.id}"
     )
   end
@@ -176,14 +176,14 @@ class Whatsapp::UserIdRotationService
       sleep(LOCK_RETRY_INTERVAL)
     end
 
-    raise MutexApplicationJob::LockAcquisitionError, "Failed to acquire WhatsApp identity rotation lock: #{key}"
+    raise MutexApplicationJob::LockAcquisitionError, "Failed to acquire WhatsApp identity rotation lock for inbox #{inbox.id}"
   end
 
-  def log_alias_collision(existing, contact, source_id)
+  def log_alias_collision(existing, contact, _source_id)
     return if existing.blank? || existing.contact_id == contact.id
 
     Rails.logger.warn(
-      "[WHATSAPP] identity rotation: #{source_id} already belongs to contact #{existing.contact_id} " \
+      "[WHATSAPP] identity rotation: an identifier already belongs to contact #{existing.contact_id} " \
       "in inbox #{inbox.id}, not attaching it to contact #{contact.id}"
     )
   end

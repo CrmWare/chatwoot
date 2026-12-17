@@ -77,7 +77,7 @@ module Whatsapp::IncomingMessageServiceHelpers
   end
 
   def log_error(message)
-    Rails.logger.warn "Whatsapp Error: #{message['errors'][0]['title']} - contact: #{message['from']}"
+    Rails.logger.warn "Whatsapp Error: #{message['errors'][0]['code']} #{message['errors'][0]['title']} - inbox: #{inbox.id}"
   end
 
   def process_in_reply_to(message)

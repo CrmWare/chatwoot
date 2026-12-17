@@ -100,7 +100,7 @@ describe Whatsapp::UserIdRotationService do
       conflicting_alias = create(:contact_inbox, inbox: inbox, contact: create(:contact, account: inbox.account), source_id: '16505550002')
       system.merge!(type: 'user_changed_number', wa_id: '16505550002')
 
-      expect(Rails.logger).to receive(:warn).with(/16505550002 already belongs to contact #{conflicting_alias.contact_id}/)
+      expect(Rails.logger).to receive(:warn).with(/already belongs to contact #{conflicting_alias.contact_id}/)
 
       described_class.new(inbox: inbox, messages: messages).perform
 
@@ -112,7 +112,7 @@ describe Whatsapp::UserIdRotationService do
       previous = create(:contact_inbox, inbox: inbox, contact: contact, source_id: 'IN.PREVIOUSBSUID')
       current = create(:contact_inbox, inbox: inbox, contact: create(:contact, account: inbox.account), source_id: 'IN.CURRENTBSUID')
 
-      expect(Rails.logger).to receive(:warn).with(/IN.CURRENTBSUID already belongs to contact #{current.contact_id}/)
+      expect(Rails.logger).to receive(:warn).with(/already belongs to contact #{current.contact_id}/)
 
       described_class.new(inbox: inbox, messages: messages).perform
 

@@ -42,7 +42,8 @@ class Whatsapp::Providers::BaseService
   end
 
   def handle_error(response, message)
-    Rails.logger.error response.body
+    error_code = response.parsed_response.is_a?(Hash) ? response.parsed_response.dig('error', 'code') : nil
+    Rails.logger.error "[#{self.class.name}] request failed: channel_id #{whatsapp_channel.id} status #{response.code} error_code #{error_code}"
     return if message.blank?
 
     # https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes/#sample-response

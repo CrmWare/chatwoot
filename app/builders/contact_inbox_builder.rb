@@ -67,7 +67,7 @@ class ContactInboxBuilder
 
     ::ContactInbox.where(attrs).first_or_create!(hmac_verified: hmac_verified || false)
   rescue ActiveRecord::RecordNotUnique
-    Rails.logger.info("[ContactInboxBuilder] RecordNotUnique #{@source_id} #{@contact.id} #{@inbox.id}")
+    Rails.logger.info("[ContactInboxBuilder] RecordNotUnique #{@contact.id} #{@inbox.id}")
     update_old_contact_inbox
     retry
   end
