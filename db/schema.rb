@@ -1188,6 +1188,16 @@ ActiveRecord::Schema[7.1].define(version: 2026_12_18_100000) do
     t.index ["inbox_id", "comment_id"], name: "index_crmware_ig_private_replies_on_inbox_and_comment", unique: true
   end
 
+  create_table "crmware_instagram_public_replies", force: :cascade do |t|
+    t.bigint "inbox_id", null: false
+    t.string "comment_id", null: false
+    t.bigint "message_id", null: false
+    t.string "estado", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["message_id"], name: "index_crmware_ig_public_replies_on_message", unique: true
+  end
+
   create_table "csat_survey_responses", force: :cascade do |t|
     t.bigint "account_id", null: false
     t.bigint "conversation_id", null: false

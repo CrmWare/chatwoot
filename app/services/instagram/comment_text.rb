@@ -69,8 +69,11 @@ class Instagram::CommentText < Instagram::WebhooksBaseService
     end
   end
 
+  # Only a sent reply whose POST left (attempt in flight or uncertain) can be the source of this echo.
   def pending_public_reply(parent)
-    parent.conversation.messages.outgoing.where(source_id: nil).reorder(:id).find do |reply|
+    attempted = CrmwareInstagramPublicReply.where(inbox_id: @inbox.id, comment_id: parent.source_id, estado: %w[em_curso incerta])
+                                           .select(:message_id)
+    parent.conversation.messages.outgoing.sent.where(source_id: nil, id: attempted).reorder(:id).find do |reply|
       attributes = reply.content_attributes
       attributes['i3m_destino'] == 'publica' && attributes['i3m_comentario'] == parent.source_id &&
         reply.outgoing_content == @comment[:text]
@@ -79,7 +82,7 @@ class Instagram::CommentText < Instagram::WebhooksBaseService
 
   # Read before any lock: the creation time of the comment and the caption and link of the post.
   def comment_details
-    state = Instagram::CommentState.new(@channel, @comment[:id]).read
+    state = Instagram::CommentState.new(@channel, @comment[:id], media_id: @comment.dig(:media, :id)).read
     media = @channel.comment_media(@comment.dig(:media, :id)) || {}
     {
       created_at: state.criado_em&.utc&.iso8601,
@@ -124,7 +127,7 @@ class Instagram::CommentText < Instagram::WebhooksBaseService
   def commenter_user
     {
       'id' => commenter_id,
-      'name' => @comment.dig(:from, :username).presence || "IG User #{commenter_id}",
+      'name' => @comment.dig(:from, :username).presence || "Unknown (IG: #{commenter_id})",
       'username' => @comment.dig(:from, :username)
     }.with_indifferent_access
   end

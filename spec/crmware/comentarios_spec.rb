@@ -42,6 +42,12 @@ RSpec.describe 'CrmWare Instagram comments', type: :request do
                                               .to_return(json_response(200, { id: media_id, caption: caption, permalink: permalink }))
   end
 
+  # The control read that tells a removed comment from a missing permission (100/33 means either).
+  def stub_media_comments(media_id = 'media-1', readable: true)
+    response = readable ? json_response(200, { data: [] }) : json_response(400, meta_error(100, subcode: 33))
+    stub_request(:get, "#{graph}/#{media_id}/comments").with(query: hash_including({})).to_return(response)
+  end
+
   def comment_entry(value)
     { id: channel.instagram_id, time: Time.current.to_i, changes: [{ field: 'comments', value: value }] }.with_indifferent_access
   end
@@ -121,6 +127,16 @@ RSpec.describe 'CrmWare Instagram comments', type: :request do
         'instagram_media_caption' => caption,
         'instagram_media_permalink' => permalink
       )
+    end
+
+    it 'names a commenter without a username like a DM contact without a profile' do
+      stub_state('comment-1')
+      stub_media
+      value = { from: { id: 'igsid-sem-nome' }, media: { id: 'media-1' }, id: 'comment-1', text: 'Olá' }
+
+      with_instagram_comments_enabled { Webhooks::InstagramEventsJob.perform_now([comment_entry(value)]) }
+
+      expect(inbox.contact_inboxes.find_by!(source_id: 'igsid-sem-nome').contact.name).to eq('Unknown (IG: igsid-sem-nome)')
     end
 
     it 'keeps the comment when the reads of its time and of the post fail' do
@@ -396,6 +412,7 @@ RSpec.describe 'CrmWare Instagram comments', type: :request do
                                                 .to_return(json_response(200, { id: 'comment-1', hidden: false, timestamp: meta_time(1.hour.ago) }))
                                                 .then.to_return(json_response(400, meta_error(100, subcode: 33)))
         stub_request(:post, private_reply_url).to_return(json_response(400, meta_error(100)))
+        stub_media_comments
 
         message = deliver(reply(conversation, attrs: private_reply_attrs))
 
@@ -539,11 +556,182 @@ RSpec.describe 'CrmWare Instagram comments', type: :request do
     it 'refuses a public reply to a removed comment' do
       stub_request(:get, "#{graph}/comment-1").with(query: hash_including(fields: 'hidden,timestamp'))
                                               .to_return(json_response(400, meta_error(100, subcode: 33)))
+      stub_media_comments
 
       message = deliver(reply(conversation, attrs: { i3m_destino: 'publica', i3m_comentario: 'comment-1' }))
 
       expect(message.external_error).to eq('i3m:comentario_removido')
       expect(any_meta_post).not_to have_been_made
+    end
+  end
+
+  describe 'review round (i3m #73)' do
+    let!(:comment) { seeded_comment }
+    let(:conversation) { comment.conversation }
+    let(:public_attrs) { { i3m_destino: 'publica', i3m_comentario: 'comment-1' } }
+    let(:private_attrs) { { i3m_destino: 'privada', i3m_comentario: 'comment-1' } }
+
+    def deliver_twice(message)
+      2.times { expect { deliver(message) }.not_to raise_error }
+      message.reload
+    end
+
+    # C1: a TLS error can come after the server read the request; it never proves the reply stayed local.
+    it 'never repeats a private reply after a TLS error' do
+      stub_state('comment-1')
+      stub_request(:post, private_reply_url).to_raise(OpenSSL::SSL::SSLError.new('SSL_read: unexpected eof while reading'))
+      message = reply(conversation, attrs: private_attrs)
+
+      expect { deliver(message) }.not_to have_enqueued_job(SendReplyJob)
+      deliver(message)
+
+      expect(a_request(:post, private_reply_url)).to have_been_made.once
+      expect(message).to have_attributes(status: 'sent', source_id: nil, external_error: nil)
+      expect(CrmwareInstagramPrivateReply.find_by!(comment_id: 'comment-1').estado).to eq('incerta')
+    end
+
+    it 'never repeats a public reply after a TLS error' do
+      stub_state('comment-1')
+      stub_request(:post, replies_url('comment-1')).to_raise(OpenSSL::SSL::SSLError.new('SSL_read: unexpected eof while reading'))
+      message = reply(conversation, attrs: public_attrs)
+
+      expect { deliver(message) }.not_to have_enqueued_job(SendReplyJob)
+      deliver(message)
+
+      expect(a_request(:post, replies_url('comment-1'))).to have_been_made.once
+      expect(message).to have_attributes(status: 'sent', source_id: nil, external_error: nil)
+    end
+
+    # C1/I1: an exception that is in neither list must not reach Sidekiq, whose retry would POST again.
+    { 'private' => :private_attrs, 'public' => :public_attrs }.each do |name, attrs|
+      it "does not let an unexpected error after the POST escape or repeat a #{name} reply" do
+        stub_state('comment-1')
+        url = name == 'private' ? private_reply_url : replies_url('comment-1')
+        stub_request(:post, url).to_raise(Net::HTTPBadResponse.new('wrong status line'))
+        message = reply(conversation, attrs: send(attrs))
+
+        deliver_twice(message)
+
+        expect(a_request(:post, url)).to have_been_made.once
+        expect(message).to have_attributes(status: 'sent', source_id: nil, external_error: nil)
+      end
+    end
+
+    it 'does not POST a public reply again when the job runs again after an error raised once Meta accepted it' do
+      stub_state('comment-1')
+      stub_public_reply('comment-1', 'reply-aceite')
+      message = reply(conversation, attrs: public_attrs)
+      failed_once = false
+      allow_any_instance_of(Message).to receive(:update!).and_wrap_original do |original, *args| # rubocop:disable RSpec/AnyInstance
+        if !failed_once && args.first.is_a?(Hash) && args.first.key?(:source_id)
+          failed_once = true
+          raise ActiveRecord::ConnectionNotEstablished, 'lost'
+        end
+        original.call(*args)
+      end
+
+      deliver_twice(message)
+
+      expect(a_request(:post, replies_url('comment-1'))).to have_been_made.once
+    end
+
+    it 'makes one public POST when a second job of the same message runs while the first is in flight' do
+      stub_state('comment-1')
+      message = reply(conversation, attrs: public_attrs)
+      stub_request(:post, replies_url('comment-1')).to_return do
+        first_call = WebMock::RequestRegistry.instance.times_executed(a_request(:post, replies_url('comment-1'))) == 1
+        SendReplyJob.perform_now(message.id) if first_call
+        json_response(200, { id: 'reply-publica-1' })
+      end
+
+      deliver(message)
+
+      expect(a_request(:post, replies_url('comment-1'))).to have_been_made.once
+      expect(message.reload.source_id).to eq('reply-publica-1')
+    end
+
+    it 'sends a deferred public reply on the next run' do
+      stub_request(:get, "#{graph}/comment-1").with(query: hash_including(fields: 'hidden,timestamp'))
+                                              .to_return(json_response(503, {}))
+                                              .then.to_return(json_response(200, { id: 'comment-1', timestamp: meta_time(1.hour.ago) }))
+      stub_public_reply('comment-1')
+      message = reply(conversation, attrs: public_attrs)
+
+      expect { deliver(message) }.to have_enqueued_job(SendReplyJob)
+      deliver(message)
+
+      expect(message).to have_attributes(status: 'sent', source_id: 'reply-publica-1')
+    end
+
+    it 'lets the agent retry a public reply Meta refused' do
+      stub_state('comment-1')
+      stub_request(:post, replies_url('comment-1')).to_return(json_response(400, meta_error(551)))
+                                                   .then.to_return(json_response(200, { id: 'reply-publica-2' }))
+      message = deliver(reply(conversation, attrs: public_attrs))
+      expect(message.external_error).to eq('i3m:recusa:551')
+
+      post "/api/v1/accounts/#{account.id}/conversations/#{conversation.display_id}/messages/#{message.id}/retry",
+           headers: agent.create_new_auth_token, as: :json
+      deliver(message)
+
+      expect(message).to have_attributes(status: 'sent', source_id: 'reply-publica-2')
+    end
+
+    # I2: 100/33 also means a missing permission; without a working control read it is not a removal.
+    it 'defers a send when the comment looks removed but the control read fails' do
+      stub_request(:get, "#{graph}/comment-1").with(query: hash_including(fields: 'hidden,timestamp'))
+                                              .to_return(json_response(400, meta_error(100, subcode: 33)))
+      stub_media_comments(readable: false)
+      message = reply(conversation, attrs: private_attrs)
+
+      expect { deliver(message) }.to have_enqueued_job(SendReplyJob)
+
+      expect(message).to have_attributes(status: 'sent', external_error: nil)
+      expect(any_meta_post).not_to have_been_made
+    end
+
+    # M1: only a reply whose POST left and whose id never came back takes the echo's id.
+    { 'failed' => ->(m) { m.update!(status: :failed, external_error: 'i3m:recusa:551') },
+      'never attempted' => ->(_m) {} }.each do |name, setup|
+      it "imports the agent's own comment instead of absorbing it into a #{name} reply with the same text" do
+        message = reply(conversation, content: 'Obrigado!', attrs: public_attrs)
+        setup.call(message)
+        stub_state('own-1')
+        stub_media
+
+        with_instagram_comments_enabled do
+          receive_comment(id: 'own-1', from_id: channel.instagram_id, username: 'consultor', text: 'Obrigado!', parent_id: 'comment-1')
+        end
+
+        expect(message.reload.source_id).to be_nil
+        expect(inbox.messages.find_by!(source_id: 'own-1').content_attributes['external_echo']).to be true
+      end
+    end
+
+    # M3: a private claim left `adiada` by a message that failed or is gone does not strand the comment.
+    it 'lets another message take over a deferred private claim whose message failed' do
+      first = reply(conversation, attrs: private_attrs)
+      CrmwareInstagramPrivateReply.create!(inbox_id: inbox.id, comment_id: 'comment-1', message_id: first.id, estado: 'adiada')
+      first.update!(status: :failed)
+      stub_state('comment-1')
+      stub_private_reply
+
+      second = deliver(reply(conversation, attrs: private_attrs))
+
+      expect(second).to have_attributes(status: 'sent', source_id: 'mid-privada-1')
+      expect(CrmwareInstagramPrivateReply.find_by!(comment_id: 'comment-1').message_id).to eq(second.id)
+    end
+
+    # M4: the 7-day window still ends a private reply while the state stays unavailable.
+    it 'ends a private reply past 7 days from the stored creation time while the state is unavailable' do
+      comment.update!(content_attributes: comment.content_attributes.merge('instagram_comment_created_at' => 8.days.ago.utc.iso8601))
+      stub_request(:get, "#{graph}/comment-1").with(query: hash_including(fields: 'hidden,timestamp')).to_return(json_response(503, {}))
+      message = reply(conversation, attrs: private_attrs)
+
+      expect { deliver(message) }.not_to have_enqueued_job(SendReplyJob)
+
+      expect(message.external_error).to eq('i3m:fora_do_prazo')
+      expect(CrmwareInstagramPrivateReply.count).to eq 0
     end
   end
 
@@ -572,9 +760,10 @@ RSpec.describe 'CrmWare Instagram comments', type: :request do
       expect(response.parsed_body['estado']).to eq('escondido')
     end
 
-    it 'reads a removed comment after a 100 confirmed by a second read' do
+    it 'reads a removed comment after a 100 confirmed by a second read and a working control read' do
       stub_request(:get, "#{graph}/comment-1").with(query: hash_including(fields: 'hidden,timestamp'))
                                               .to_return(json_response(400, meta_error(100, subcode: 33)))
+      stub_media_comments
 
       read_state
 
@@ -590,6 +779,16 @@ RSpec.describe 'CrmWare Instagram comments', type: :request do
       read_state
 
       expect(response.parsed_body['estado']).to eq('visivel')
+    end
+
+    it 'reads unavailable, never removed, when the control read shows a missing permission' do
+      stub_request(:get, "#{graph}/comment-1").with(query: hash_including(fields: 'hidden,timestamp'))
+                                              .to_return(json_response(400, meta_error(100, subcode: 33)))
+      stub_media_comments(readable: false)
+
+      read_state
+
+      expect(response.parsed_body).to eq('estado' => 'indisponivel', 'criado_em' => nil)
     end
 
     it 'reads unavailable on a 5xx' do

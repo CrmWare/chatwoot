@@ -5,6 +5,8 @@ class Api::V1::Accounts::Conversations::InstagramCommentsController < Api::V1::A
     comment = @conversation.instagram_comment_target(params[:id].to_s)
     return head :not_found if comment.blank?
 
-    render json: Instagram::CommentState.new(@conversation.inbox.channel, comment.source_id).read.as_json
+    state = Instagram::CommentState.new(@conversation.inbox.channel, comment.source_id,
+                                        media_id: comment.content_attributes['instagram_media_id']).read
+    render json: state.as_json
   end
 end
