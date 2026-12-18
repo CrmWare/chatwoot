@@ -711,6 +711,50 @@ RSpec.describe 'CrmWare Instagram comments', type: :request do
     end
 
     # M3: a private claim left `adiada` by a message that failed or is gone does not strand the comment.
+    # N1: the existing claim row is read under FOR UPDATE, so a take-over and the owner's own retry
+    # cannot both move it from `adiada` to `em_curso`.
+    { CrmwareInstagramPrivateReply => :private_attrs, CrmwareInstagramPublicReply => :public_attrs }.each do |model, attrs|
+      it "locks the existing #{model.table_name} row before reclaiming it" do
+        message = reply(conversation, attrs: send(attrs))
+        model.create!(inbox_id: inbox.id, comment_id: 'comment-1', message_id: message.id, estado: 'adiada')
+        queries = []
+        callback = ->(*, payload) { queries << payload[:sql] }
+
+        ActiveSupport::Notifications.subscribed(callback, 'sql.active_record') { model.claim!(message, 'comment-1') }
+
+        expect(queries.grep(/FROM "#{model.table_name}".*FOR UPDATE/m)).not_to be_empty
+      end
+    end
+
+    # N2: an unexpected error before the POST proves nothing was sent; the reply is retried.
+    it 'retries a reply when an unexpected error happens before the claim' do
+      stub_state('comment-1')
+      stub_private_reply
+      message = reply(conversation, attrs: private_attrs)
+      allow(CrmwareInstagramPrivateReply).to receive(:claim!).and_raise(ActiveRecord::ConnectionNotEstablished, 'lost')
+
+      expect { deliver(message) }.to have_enqueued_job(SendReplyJob).with(message.id)
+
+      expect(message).to have_attributes(status: 'sent', external_error: nil)
+      expect(any_meta_post).not_to have_been_made
+    end
+
+    it 'retries a reply when an unexpected error happens between the claim and the POST' do
+      stub_private_reply
+      message = reply(conversation, attrs: private_attrs)
+      allow(Instagram::CommentState).to receive(:new).and_raise(ActiveRecord::ConnectionNotEstablished, 'lost')
+
+      expect { deliver(message) }.to have_enqueued_job(SendReplyJob).with(message.id)
+      expect(CrmwareInstagramPrivateReply.find_by!(comment_id: 'comment-1').estado).to eq('adiada')
+      expect(any_meta_post).not_to have_been_made
+
+      allow(Instagram::CommentState).to receive(:new).and_call_original
+      stub_state('comment-1')
+      deliver(message)
+
+      expect(message).to have_attributes(status: 'sent', source_id: 'mid-privada-1')
+    end
+
     it 'lets another message take over a deferred private claim whose message failed' do
       first = reply(conversation, attrs: private_attrs)
       CrmwareInstagramPrivateReply.create!(inbox_id: inbox.id, comment_id: 'comment-1', message_id: first.id, estado: 'adiada')

@@ -37,7 +37,8 @@ class CrmwareInstagramPrivateReply < ApplicationRecord
     message.with_lock do
       next :claimed if insert_claim(message, comment_id)
 
-      reclaim(message, find_by!(inbox_id: message.inbox_id, comment_id: comment_id))
+      # FOR UPDATE: a take-over and the owner's own retry run under different message locks.
+      reclaim(message, lock.find_by!(inbox_id: message.inbox_id, comment_id: comment_id))
     end
   end
 

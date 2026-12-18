@@ -36,7 +36,7 @@ class CrmwareInstagramPublicReply < ApplicationRecord
       ).rows.any?
       next :claimed if inserted
 
-      claim = find_by!(message_id: message.id)
+      claim = lock.find_by!(message_id: message.id)
       next :busy unless claim.estado == 'adiada'
 
       claim.update!(estado: 'em_curso')

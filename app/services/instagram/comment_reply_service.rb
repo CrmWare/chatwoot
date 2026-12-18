@@ -35,12 +35,19 @@ class Instagram::CommentReplyService
   rescue Deferred
     raise
   rescue StandardError => e
-    # Never let it reach Sidekiq: its retry would POST again.
-    Rails.logger.error("Instagram comment reply uncertain: #{e.class} : message ##{message.id}")
-    claim_class.where(id: @claim.id, estado: 'em_curso').update_all(estado: 'incerta', updated_at: Time.current) if @claim # rubocop:disable Rails/SkipsModelValidations
+    unexpected_error(e)
   end
 
   private
+
+  # Before the POST nothing reached Meta, so the reply is retried. After it, Meta may have accepted
+  # it: uncertain, and never handed to Sidekiq, whose retry would POST again.
+  def unexpected_error(error)
+    return defer("unexpected #{error.class} before the POST") unless @posted
+
+    Rails.logger.error("Instagram comment reply uncertain: #{error.class} : message ##{message.id}")
+    claim_class.where(id: @claim.id, estado: 'em_curso').update_all(estado: 'incerta', updated_at: Time.current) # rubocop:disable Rails/SkipsModelValidations
+  end
 
   def valid?(destino, comment_id)
     if DESTINOS.exclude?(destino) || !comment_id.is_a?(String) || comment_id.blank?
@@ -81,6 +88,7 @@ class Instagram::CommentReplyService
                 else
                   ["#{channel.base_uri}/#{comment_id}/replies", { message: message.outgoing_content }]
                 end
+    @posted = true
     HTTParty.post(url, query: { access_token: channel.access_token }, body: body, timeout: 10)
   rescue *NOT_SENT_ERRORS => e
     defer("transport #{e.class}")
