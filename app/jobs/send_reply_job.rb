@@ -1,5 +1,9 @@
 class SendReplyJob < ApplicationJob
   queue_as :high
+  # CrmWare (i3m #73): an Instagram comment reply that provably did not reach Meta is retried without a
+  # limit, at most one hour apart; it stops once the comment is hidden, removed or out of the window.
+  retry_on ::Instagram::SendOnInstagramService::Deferred, attempts: :unlimited, jitter: 0,
+                                                          wait: ->(executions) { [2**executions, 1.hour.to_i].min }
 
   CHANNEL_SERVICES = {
     'Channel::TwitterProfile' => ::Twitter::SendOnTwitterService,

@@ -20,21 +20,72 @@ class Instagram::CommentText < Instagram::WebhooksBaseService
     ensure_commenter!
 
     return report_missing_commenter if commenter_id.blank?
-
-    # Ignore comments authored by the connected account itself (our own replies / echoes)
-    # to avoid feedback loops.
-    return if own_comment?
+    return import_own_comment if own_comment?
 
     find_or_create_contact(commenter_user)
     return if @contact_inbox.blank?
 
-    Messages::Instagram::CommentBuilder.new(@comment, @inbox).perform
+    Messages::Instagram::CommentBuilder.new(@comment, @inbox, details: comment_details).perform
   end
 
   private
 
   def own_comment?
     commenter_id == @channel.instagram_id.to_s
+  end
+
+  # CrmWare (i3m #73): a comment of the connected account (the agent replying in the Instagram app)
+  # goes to the conversation of its parent comment, never to a contact keyed on our own id. The bot's
+  # replies are already recorded with the id Meta returned; without a known parent nothing is imported.
+  def import_own_comment
+    return if @inbox.messages.exists?(source_id: @comment[:id])
+
+    parent = parent_comment_message
+    return if parent.blank?
+    return if claim_pending_public_reply(parent)
+
+    Messages::Instagram::CommentBuilder.new(@comment, @inbox, details: comment_details, echo_conversation: parent.conversation).perform
+  end
+
+  def parent_comment_message
+    return if @comment[:parent_id].blank?
+
+    parent = @inbox.messages.incoming.find_by(source_id: @comment[:parent_id].to_s)
+    return unless parent&.conversation&.instagram_comment?
+    return unless parent.content_attributes['instagram_media_id'] == @comment.dig(:media, :id)
+
+    parent
+  end
+
+  # The echo of a public reply sent from here whose id never came back (slow or lost answer): the
+  # reply gets the id instead of a second, outgoing echo message.
+  def claim_pending_public_reply(parent)
+    parent.conversation.contact_inbox.with_lock do
+      next true if @inbox.messages.exists?(source_id: @comment[:id])
+
+      pending = pending_public_reply(parent)
+      pending&.update!(source_id: @comment[:id].to_s)
+      pending.present?
+    end
+  end
+
+  def pending_public_reply(parent)
+    parent.conversation.messages.outgoing.where(source_id: nil).reorder(:id).find do |reply|
+      attributes = reply.content_attributes
+      attributes['i3m_destino'] == 'publica' && attributes['i3m_comentario'] == parent.source_id &&
+        reply.outgoing_content == @comment[:text]
+    end
+  end
+
+  # Read before any lock: the creation time of the comment and the caption and link of the post.
+  def comment_details
+    state = Instagram::CommentState.new(@channel, @comment[:id]).read
+    media = @channel.comment_media(@comment.dig(:media, :id)) || {}
+    {
+      created_at: state.criado_em&.utc&.iso8601,
+      caption: media['caption'],
+      permalink: media['permalink']
+    }
   end
 
   def commenter_id

@@ -387,8 +387,16 @@ RSpec.describe 'Conversation Messages API', type: :request do
         let(:message) do
           create(:message, account: account, inbox: instagram_inbox, conversation: comment_conversation,
                            message_type: :outgoing, status: :failed, content: 'A public reply',
-                           content_attributes: { in_reply_to: target_comment.id, external_error: 'Temporary failure' })
+                           content_attributes: { in_reply_to: target_comment.id, external_error: 'Temporary failure',
+                                                 i3m_destino: 'publica', i3m_comentario: 'comment-original' })
         end
+        # CrmWare (i3m #73): the comment state is read before every send.
+        let(:visible_state) do
+          state = { 'id' => 'comment-original', 'hidden' => false, 'timestamp' => 1.hour.ago.utc.iso8601 }
+          instance_double(HTTParty::Response, success?: true, parsed_response: state)
+        end
+
+        before { allow(HTTParty).to receive(:get).and_return(visible_state) }
       end
 
       context 'when retrying a public Instagram comment reply' do
@@ -408,7 +416,7 @@ RSpec.describe 'Conversation Messages API', type: :request do
 
           expect(response).to have_http_status(:success)
           expect(message.reload.status).to eq('sent')
-          expect(message.content_attributes).to include('instagram_comment_id' => 'comment-original',
+          expect(message.content_attributes).to include('i3m_destino' => 'publica', 'i3m_comentario' => 'comment-original',
                                                         'in_reply_to' => target_comment.id, 'in_reply_to_external_id' => 'comment-original')
           expect(message.external_error).to be_nil
           expect(SendReplyJob).to have_received(:perform_later).with(message.id)
@@ -429,7 +437,7 @@ RSpec.describe 'Conversation Messages API', type: :request do
           create(:message, account: account, inbox: instagram_inbox, conversation: comment_conversation,
                            message_type: :template, status: :failed, content: 'A public template reply',
                            content_attributes: { in_reply_to: target_comment.id, external_error: 'Temporary failure',
-                                                 instagram_comment_id: 'comment-original',
+                                                 i3m_destino: 'publica', i3m_comentario: 'comment-original',
                                                  in_reply_to_external_id: 'comment-original' })
         end
 
@@ -446,7 +454,7 @@ RSpec.describe 'Conversation Messages API', type: :request do
                headers: agent.create_new_auth_token, as: :json
 
           expect(response).to have_http_status(:success)
-          expect(message.reload.content_attributes['instagram_comment_id']).to eq('comment-original')
+          expect(message.reload.content_attributes['i3m_comentario']).to eq('comment-original')
           SendReplyJob.perform_now(message.id)
 
           expect(message.reload.source_id).to eq('retried-template-reply')

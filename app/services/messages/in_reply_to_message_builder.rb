@@ -16,58 +16,12 @@ class Messages::InReplyToMessageBuilder
       (message.outgoing? || message.template?) && conversation.instagram_comment?
   end
 
-  # Bind the destination before after_create_commit enqueues SendReplyJob. An
-  # explicit selection must never fall back to another public comment.
+  # CrmWare (i3m #73): the quoted comment is the explicit target (`i3m_comentario`) when it is valid,
+  # and nothing otherwise; never the latest comment. The send refuses a missing or invalid target.
   def set_instagram_comment_target
-    target = selected_instagram_comment
-    target = nil unless valid_instagram_comment?(target)
+    target = conversation.instagram_comment_target(message.content_attributes['i3m_comentario'])
     message.content_attributes[:in_reply_to] = target&.id
     message.content_attributes[:in_reply_to_external_id] = target&.source_id
-    message.content_attributes[:instagram_comment_id] = target&.content_attributes&.dig('instagram_comment_id')
-    return if target
-
-    message.status = :failed
-    message.content_attributes[:external_error] = 'Instagram comment reply target is invalid or missing.'
-  end
-
-  def selected_instagram_comment
-    unless @in_reply_to.nil?
-      return unless valid_internal_reply_id?
-
-      return conversation.messages.find_by(id: @in_reply_to)
-    end
-
-    unless @in_reply_to_external_id.nil?
-      return unless @in_reply_to_external_id.is_a?(String) && @in_reply_to_external_id.present?
-
-      return conversation.messages.find_by(source_id: @in_reply_to_external_id)
-    end
-
-    latest_instagram_comment
-  end
-
-  def valid_internal_reply_id?
-    (@in_reply_to.is_a?(Integer) || @in_reply_to.is_a?(String)) && @in_reply_to.to_s.match?(/\A[1-9]\d*\z/)
-  end
-
-  def latest_instagram_comment
-    latest_incoming = conversation.messages.incoming.where(private: false)
-                                  .where(created_at: ..(message.created_at || Time.current))
-                                  .reorder(created_at: :desc, id: :desc)
-                                  .first
-    latest_incoming if latest_incoming&.content_attributes&.dig('type') == 'instagram_comment'
-  end
-
-  def valid_instagram_comment?(target)
-    target&.incoming? && !target.private? && target.inbox_id == message.inbox_id && target.account_id == message.account_id &&
-      instagram_comment_metadata_matches?(target)
-  end
-
-  def instagram_comment_metadata_matches?(target)
-    target.content_attributes['type'] == 'instagram_comment' && target.source_id.present? &&
-      target.content_attributes['instagram_comment_id'] == target.source_id &&
-      target.content_attributes['instagram_media_id'].present? &&
-      target.content_attributes['instagram_media_id'] == conversation.additional_attributes['instagram_media_id']
   end
 
   def set_in_reply_to_attribute

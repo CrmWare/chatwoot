@@ -5,6 +5,18 @@ describe Instagram::CommentText do
   let!(:channel) { create(:channel_instagram, account: account, instagram_id: 'connected-ig-account-id') }
   let(:inbox) { channel.inbox }
 
+  # CrmWare (i3m #73): the ingestion reads the comment state and the post from Meta.
+  before do
+    json = { 'Content-Type' => 'application/json' }
+    state = { id: 'c', hidden: false, timestamp: '2026-12-10T09:30:00+0000' }
+    stub_request(:get, %r{\Ahttps://graph\.instagram\.com/v22\.0/[^/?]+\?})
+      .with(query: hash_including('fields' => 'hidden,timestamp'))
+      .to_return(status: 200, headers: json, body: state.to_json)
+    stub_request(:get, %r{\Ahttps://graph\.instagram\.com/v22\.0/media-1\?})
+      .with(query: hash_including('fields' => 'caption,permalink'))
+      .to_return(status: 200, headers: json, body: { id: 'media-1' }.to_json)
+  end
+
   def comment_value(overrides = {})
     {
       'from' => { 'id' => '999888777', 'username' => 'cliente_teste' },
@@ -40,7 +52,21 @@ describe Instagram::CommentText do
       end
     end
 
-    it 'ignores comments authored by the connected account itself' do
+    # CrmWare (i3m #73): comments of the connected account are imported, not discarded.
+    it 'imports a reply of the connected account as an outgoing echo in the conversation of its parent' do
+      described_class.new(comment_value, channel).perform
+      own = comment_value('id' => 'own-1', 'parent_id' => 'comment-1', 'from' => { 'id' => channel.instagram_id, 'username' => 'self' })
+
+      described_class.new(own, channel).perform
+
+      echo = inbox.messages.find_by!(source_id: 'own-1')
+      expect(inbox.conversations.count).to eq 1
+      expect(echo).to have_attributes(message_type: 'outgoing', conversation: inbox.messages.find_by!(source_id: 'comment-1').conversation)
+      expect(echo.content_attributes['external_echo']).to be true
+      expect(inbox.contact_inboxes.where(source_id: channel.instagram_id)).to be_empty
+    end
+
+    it 'ignores a comment of the connected account without a known parent' do
       described_class.new(comment_value('from' => { 'id' => channel.instagram_id, 'username' => 'self' }), channel).perform
 
       expect(inbox.conversations.count).to eq 0

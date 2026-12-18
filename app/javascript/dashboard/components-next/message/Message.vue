@@ -51,6 +51,7 @@ import ForwardedEmailBanner from './forward/ForwardedEmailBanner.vue';
 import ContextMenu from 'dashboard/modules/conversations/components/MessageContextMenu.vue';
 import { useBranding } from 'shared/composables/useBranding';
 import { useTranslations } from 'dashboard/composables/useTranslations';
+import { canReplyToMessage } from 'shared/mixins/inboxMixin';
 
 /**
  * @typedef {Object} Attachment
@@ -441,9 +442,8 @@ const contextMenuEnabledOptions = computed(() => {
       hasText &&
       !isAutoTranslated.value,
     replyTo:
-      !props.private &&
-      props.inboxSupportsReplyTo.outgoing &&
-      !isFailedOrProcessing,
+      !isFailedOrProcessing &&
+      canReplyToMessage(props.inboxSupportsReplyTo, props),
     forwardEmail:
       props.isEmailInbox &&
       !props.private &&

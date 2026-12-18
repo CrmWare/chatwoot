@@ -22,7 +22,7 @@ RSpec.describe Rake::Task do
     it 'refuses to run while Instagram comments are disabled' do
       GlobalConfig.clear_cache
 
-      expect { task.invoke }.to raise_error(SystemExit).and output(/ENABLE_INSTAGRAM_CHANNEL_COMMENTS/).to_stderr
+      expect { task.invoke(channel.inbox.id.to_s) }.to raise_error(SystemExit).and output(/ENABLE_INSTAGRAM_CHANNEL_COMMENTS/).to_stderr
     end
 
     context 'when Instagram comments are enabled' do
@@ -31,7 +31,7 @@ RSpec.describe Rake::Task do
       it 'reports channels subscribed to comments' do
         stub_subscription(messaging_fields + %w[comments], success: true)
 
-        expect { task.invoke }.to output(/Subscribed to comments: 1 channel/).to_stdout
+        expect { task.invoke(channel.inbox.id.to_s) }.to output(/Subscribed to comments: channel ##{channel.id}/).to_stdout
         expect(channel.reload.reauthorization_required?).to be false
       end
 
@@ -39,16 +39,16 @@ RSpec.describe Rake::Task do
         stub_subscription(messaging_fields + %w[comments], success: false)
         messaging = stub_subscription(messaging_fields, success: true)
 
-        expected_report = /Subscribed to comments: 0 channel.*Need reconnection to receive comments: 1 channel\(s\) \[#{channel.id}\]/m
-        expect { task.invoke }.to output(expected_report).to_stdout
+        expect { task.invoke(channel.inbox.id.to_s) }.to output(/Need reconnection to receive comments: channel ##{channel.id}/).to_stdout
         expect(messaging).to have_been_requested.once
         expect(channel.reload.reauthorization_required?).to be false
       end
 
-      it 'skips channels that already require reauthorization' do
+      it 'refuses a channel that already requires reauthorization' do
         channel.prompt_reauthorization!
 
-        expect { task.invoke }.to output(/Subscribed to comments: 0 channel.*Need reconnection to receive comments: 0 channel/m).to_stdout
+        expect { task.invoke(channel.inbox.id.to_s) }.to raise_error(SystemExit).and output(/requires reauthorization/).to_stderr
+        expect(a_request(:post, /subscribed_apps/)).not_to have_been_made
       end
     end
   end

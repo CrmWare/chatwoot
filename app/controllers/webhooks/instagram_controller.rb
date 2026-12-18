@@ -8,7 +8,7 @@ class Webhooks::InstagramController < ActionController::API
     if params['object'].casecmp('instagram').zero?
       entry_params = params.to_unsafe_hash[:entry]
 
-      if contains_echo_event?(entry_params)
+      if contains_echo_event?(entry_params) || contains_own_comment?(entry_params)
         # Add delay to prevent race condition where echo arrives before send message API completes
         # This avoids duplicate messages when echo comes early during API processing
         ::Webhooks::InstagramEventsJob.set(wait: 2.seconds).perform_later(entry_params)
@@ -32,6 +32,18 @@ class Webhooks::InstagramController < ActionController::API
       # Check messaging array for echo events
       messaging_events = entry[:messaging] || []
       messaging_events.any? { |messaging| messaging.dig(:message, :is_echo).present? }
+    end
+  end
+
+  # CrmWare (i3m #73): a comment of the connected account can be the reply this inbox just published;
+  # the same delay lets the send record its id first, so the echo is not imported twice.
+  def contains_own_comment?(entry_params)
+    return false unless entry_params.is_a?(Array)
+
+    entry_params.any? do |entry|
+      changes = Array(entry[:changes]).select { |change| change[:field] == 'comments' }.pluck(:value)
+      changes << entry[:value] if entry[:field] == 'comments'
+      changes.compact.any? { |value| value.dig(:from, :id).present? && value.dig(:from, :id).to_s == entry[:id].to_s }
     end
   end
 

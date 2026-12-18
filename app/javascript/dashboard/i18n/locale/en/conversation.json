@@ -330,6 +330,11 @@
       "SEND": "Send",
       "CREATE": "Add Note",
       "INSERT_READ_MORE": "Read more",
+      "INSTAGRAM_COMMENT": {
+        "DESTINATION": "Reply as:",
+        "PUBLIC": "Public",
+        "PRIVATE": "Private message"
+      },
       "DISMISS_REPLY": "Dismiss reply",
       "REPLYING_TO": "Replying to:",
       "TIP_EMOJI_ICON": "Show emoji selector",

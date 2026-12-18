@@ -242,6 +242,14 @@ class Conversation < ApplicationRecord
     additional_attributes.to_h.with_indifferent_access['type'] == 'instagram_comment' && inbox.channel_type == 'Channel::Instagram'
   end
 
+  # CrmWare (i3m #73): the incoming comment of this conversation, on its post, that a reply may target.
+  def instagram_comment_target(comment_id)
+    return unless instagram_comment? && comment_id.is_a?(String) && comment_id.present?
+
+    target = messages.incoming.where(private: false).find_by(source_id: comment_id)
+    target if target && instagram_comment_of_this_post?(target, comment_id)
+  end
+
   def self.unread_messages_count_arel
     messages = Message.arel_table
     conversations = arel_table
@@ -275,6 +283,13 @@ class Conversation < ApplicationRecord
   end
 
   private
+
+  def instagram_comment_of_this_post?(message, comment_id)
+    attributes = message.content_attributes.to_h
+    media_id = additional_attributes.to_h['instagram_media_id']
+    attributes['type'] == 'instagram_comment' && attributes['instagram_comment_id'] == comment_id &&
+      media_id.present? && attributes['instagram_media_id'] == media_id
+  end
 
   def execute_after_update_commit_callbacks
     handle_resolved_status_change

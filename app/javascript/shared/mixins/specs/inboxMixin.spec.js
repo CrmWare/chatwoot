@@ -1,5 +1,9 @@
 import { shallowMount } from '@vue/test-utils';
-import inboxMixin from '../inboxMixin';
+import inboxMixin, {
+  canReplyToMessage,
+  instagramCommentId,
+  isInstagramCommentConversation,
+} from '../inboxMixin';
 
 function getComponentConfigForInbox(channelType, additionalConfig = {}) {
   return {
@@ -282,5 +286,103 @@ describe('inboxMixin', () => {
       const wrapper = shallowMount(Component);
       expect(wrapper.vm.isAWhatsAppChannel).toBe(true);
     });
+  });
+});
+
+// CrmWare (i3m #73): reply-to and the public/private selector exist only in Instagram comment
+// conversations, and only over incoming comments.
+describe('Instagram comment conversations', () => {
+  const comment = {
+    id: 10,
+    message_type: 0,
+    private: false,
+    content_attributes: {
+      type: 'instagram_comment',
+      instagram_comment_id: 'comment-1',
+    },
+  };
+
+  it('recognises a comment conversation of an Instagram inbox only', () => {
+    const commentChat = {
+      additional_attributes: { type: 'instagram_comment' },
+    };
+
+    expect(
+      isInstagramCommentConversation(
+        { channel_type: 'Channel::Instagram' },
+        commentChat
+      )
+    ).toBe(true);
+    expect(
+      isInstagramCommentConversation({ channel_type: 'Channel::Instagram' }, {})
+    ).toBe(false);
+    expect(
+      isInstagramCommentConversation(
+        { channel_type: 'Channel::FacebookPage' },
+        commentChat
+      )
+    ).toBe(false);
+  });
+
+  it('exposes it on the mixin from the current conversation', () => {
+    const wrapper = shallowMount({
+      render() {},
+      mixins: [inboxMixin],
+      data: () => ({
+        inbox: { channel_type: 'Channel::Instagram' },
+        currentChat: { additional_attributes: { type: 'instagram_comment' } },
+      }),
+    });
+
+    expect(wrapper.vm.isAnInstagramCommentConversation).toBe(true);
+  });
+
+  it('reads the comment id of an incoming comment only', () => {
+    expect(instagramCommentId(comment)).toBe('comment-1');
+    expect(
+      instagramCommentId({
+        messageType: 0,
+        contentAttributes: {
+          type: 'instagram_comment',
+          instagramCommentId: 'comment-2',
+        },
+      })
+    ).toBe('comment-2');
+    expect(instagramCommentId({ ...comment, message_type: 1 })).toBeNull();
+    expect(instagramCommentId({ ...comment, private: true })).toBeNull();
+    expect(
+      instagramCommentId({ ...comment, content_attributes: {} })
+    ).toBeNull();
+    expect(instagramCommentId(null)).toBeNull();
+  });
+
+  it('offers reply-to over incoming comments only in a comment conversation', () => {
+    const support = {
+      incoming: true,
+      outgoing: false,
+      instagramComments: true,
+    };
+
+    expect(canReplyToMessage(support, comment)).toBe(true);
+    expect(canReplyToMessage(support, { ...comment, message_type: 1 })).toBe(
+      false
+    );
+  });
+
+  it('keeps reply-to as it was everywhere else', () => {
+    const dm = { message_type: 0, private: false, content_attributes: {} };
+
+    expect(canReplyToMessage({ incoming: false, outgoing: false }, dm)).toBe(
+      false
+    );
+    expect(canReplyToMessage({ incoming: true, outgoing: true }, dm)).toBe(
+      true
+    );
+    expect(
+      canReplyToMessage(
+        { incoming: true, outgoing: true },
+        { ...dm, private: true }
+      )
+    ).toBe(false);
   });
 });

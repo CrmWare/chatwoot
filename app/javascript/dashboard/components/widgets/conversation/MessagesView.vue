@@ -349,6 +349,9 @@ export default {
       return `${count} ${this.$t(label)}`;
     },
     inboxSupportsReplyTo() {
+      if (this.isAnInstagramCommentConversation) {
+        return { incoming: true, outgoing: false, instagramComments: true };
+      }
       const incoming = this.inboxHasFeature(INBOX_FEATURES.REPLY_TO);
       const outgoing =
         this.inboxHasFeature(INBOX_FEATURES.REPLY_TO_OUTGOING) &&

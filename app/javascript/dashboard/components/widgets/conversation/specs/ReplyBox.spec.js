@@ -561,3 +561,117 @@ describe('ReplyBox', () => {
     });
   });
 });
+
+// CrmWare (i3m #73): in an Instagram comment conversation a reply names its target comment and
+// its destination (public or private); DMs and notes stay as they were.
+describe('ReplyBox in Instagram comment conversations', () => {
+  const instagram = { channel_type: 'Channel::Instagram' };
+  const comment = {
+    id: 10,
+    message_type: 0,
+    private: false,
+    content: 'Qual o preço?',
+    content_attributes: {
+      type: 'instagram_comment',
+      instagram_comment_id: 'comment-1',
+    },
+  };
+  const commentChat = {
+    additional_attributes: { type: 'instagram_comment' },
+    messages: [comment],
+  };
+  const destination = wrapper =>
+    wrapper.find('[data-test-id="instagram-comment-destination"]');
+
+  const mountReplying = async ({
+    chat = commentChat,
+    inReplyTo = comment,
+  } = {}) => {
+    const { wrapper } = mountWith({ inbox: instagram, chat });
+    await nextTick();
+    await wrapper.setData({ inReplyTo, message: 'Olá' });
+    return wrapper;
+  };
+
+  it('shows reply-to and the selector over an incoming comment, and sends only with a destination', async () => {
+    const wrapper = await mountReplying();
+
+    expect(wrapper.findComponent({ name: 'ReplyToMessage' }).exists()).toBe(
+      true
+    );
+    expect(destination(wrapper).exists()).toBe(true);
+    expect(bottomPanel(wrapper).isSendDisabled).toBe(true);
+
+    await destination(wrapper)
+      .find('[data-test-id="instagram-comment-private"]')
+      .trigger('click');
+
+    expect(bottomPanel(wrapper).isSendDisabled).toBe(false);
+    expect(wrapper.vm.getMessagePayload('Olá').contentAttributes).toEqual({
+      in_reply_to: 10,
+      i3m_comentario: 'comment-1',
+      i3m_destino: 'privada',
+    });
+  });
+
+  it('sends a public reply to the selected comment', async () => {
+    const wrapper = await mountReplying();
+
+    await destination(wrapper)
+      .find('[data-test-id="instagram-comment-public"]')
+      .trigger('click');
+
+    expect(
+      wrapper.vm.getMessagePayload('Olá').contentAttributes.i3m_destino
+    ).toBe('publica');
+  });
+
+  it('keeps send disabled and hides the selector without a comment to reply to', async () => {
+    const wrapper = await mountReplying({ inReplyTo: {} });
+
+    expect(destination(wrapper).exists()).toBe(false);
+    expect(bottomPanel(wrapper).isSendDisabled).toBe(true);
+  });
+
+  it('does not offer an outgoing message as the target', async () => {
+    const wrapper = await mountReplying({
+      inReplyTo: { ...comment, id: 11, message_type: 1 },
+    });
+
+    expect(wrapper.findComponent({ name: 'ReplyToMessage' }).exists()).toBe(
+      false
+    );
+    expect(destination(wrapper).exists()).toBe(false);
+    expect(bottomPanel(wrapper).isSendDisabled).toBe(true);
+  });
+
+  it('leaves private notes as they were', async () => {
+    const wrapper = await mountReplying();
+    await wrapper.setData({ replyType: REPLY_EDITOR_MODES.NOTE });
+    // The note mode loads its own draft; type the note after switching.
+    await wrapper.setData({ message: 'Nota' });
+
+    expect(destination(wrapper).exists()).toBe(false);
+    expect(bottomPanel(wrapper).isSendDisabled).toBe(false);
+    expect(
+      wrapper.vm.getMessagePayload('Nota').contentAttributes
+    ).not.toHaveProperty('i3m_destino');
+  });
+
+  it('leaves Instagram DMs as they were', async () => {
+    const dm = { ...comment, content_attributes: {} };
+    const wrapper = await mountReplying({
+      chat: { additional_attributes: {}, messages: [dm] },
+      inReplyTo: dm,
+    });
+
+    expect(wrapper.findComponent({ name: 'ReplyToMessage' }).exists()).toBe(
+      false
+    );
+    expect(destination(wrapper).exists()).toBe(false);
+    expect(bottomPanel(wrapper).isSendDisabled).toBe(false);
+    expect(wrapper.vm.getMessagePayload('Olá').contentAttributes).toEqual({
+      in_reply_to: 10,
+    });
+  });
+});

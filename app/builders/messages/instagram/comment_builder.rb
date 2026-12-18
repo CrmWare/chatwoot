@@ -1,23 +1,33 @@
 class Messages::Instagram::CommentBuilder
-  def initialize(comment, inbox)
+  # CrmWare (i3m #73): `details` carries what was read from Meta before the lock (the creation time of
+  # the comment, the caption and the link of the post). `echo_conversation` is set for a comment of
+  # the connected account: it is recorded as an outgoing echo in the conversation of its parent.
+  def initialize(comment, inbox, details: {}, echo_conversation: nil)
     @comment = comment.with_indifferent_access
     @inbox = inbox
+    @details = details
+    @echo_conversation = echo_conversation
   end
 
   def perform
     return if @inbox.channel.reauthorization_required?
 
     # Serialize deduplication and conversation creation for this contact/inbox.
-    contact_inbox.with_lock do
+    lock_target.with_lock do
       next if message_already_exists?
 
       conversation.messages.create!(message_params)
     end
   rescue StandardError => e
-    ChatwootExceptionTracker.new(e, account: @inbox.account).capture_exception
+    # The exception message can carry row values; log the class only.
+    Rails.logger.error("Instagram comment import failed: #{e.class} : inbox #{@inbox.id}")
   end
 
   private
+
+  def lock_target
+    @echo_conversation ? @echo_conversation.contact_inbox : contact_inbox
+  end
 
   def contact
     @contact ||= contact_inbox&.contact
@@ -28,7 +38,7 @@ class Messages::Instagram::CommentBuilder
   end
 
   def conversation
-    @conversation ||= find_open_conversation || build_conversation
+    @conversation ||= @echo_conversation || find_open_conversation || build_conversation
   end
 
   # Group all comments from the same media + contact into a single conversation,
@@ -57,6 +67,8 @@ class Messages::Instagram::CommentBuilder
   end
 
   def message_params
+    return echo_message_params if @echo_conversation
+
     {
       account_id: @inbox.account_id,
       inbox_id: @inbox.id,
@@ -65,12 +77,32 @@ class Messages::Instagram::CommentBuilder
       source_id: comment_id,
       content: comment_text,
       sender: contact,
-      content_attributes: {
-        type: 'instagram_comment',
-        instagram_comment_id: comment_id,
-        instagram_media_id: media_id,
-        instagram_parent_comment_id: @comment[:parent_id]
-      }
+      content_attributes: comment_attributes
+    }
+  end
+
+  def echo_message_params
+    {
+      account_id: @inbox.account_id,
+      inbox_id: @inbox.id,
+      message_type: :outgoing,
+      status: :delivered,
+      source_id: comment_id,
+      content: comment_text,
+      sender: nil,
+      content_attributes: comment_attributes.merge(external_echo: true)
+    }
+  end
+
+  def comment_attributes
+    {
+      type: 'instagram_comment',
+      instagram_comment_id: comment_id,
+      instagram_media_id: media_id,
+      instagram_parent_comment_id: @comment[:parent_id],
+      instagram_comment_created_at: @details[:created_at],
+      instagram_media_caption: @details[:caption],
+      instagram_media_permalink: @details[:permalink]
     }
   end
 

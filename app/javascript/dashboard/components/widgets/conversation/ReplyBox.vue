@@ -28,7 +28,10 @@ import WhatsappTemplates from './WhatsappTemplates/Modal.vue';
 import ContentTemplates from './ContentTemplates/ContentTemplatesModal.vue';
 import { MESSAGE_MAX_LENGTH } from 'shared/helpers/MessageTypeHelper';
 import { isComposing } from 'shared/helpers/KeyboardHelpers';
-import inboxMixin, { INBOX_FEATURES } from 'shared/mixins/inboxMixin';
+import inboxMixin, {
+  INBOX_FEATURES,
+  instagramCommentId,
+} from 'shared/mixins/inboxMixin';
 import { trimContent, debounce, getRecipients } from '@chatwoot/utils';
 import wootConstants from 'dashboard/constants/globals';
 import {
@@ -167,6 +170,7 @@ export default {
     return {
       message: '',
       inReplyTo: {},
+      commentDestination: '',
       isFocused: false,
       showEmojiPicker: false,
       attachedFiles: [],
@@ -220,11 +224,21 @@ export default {
       if (!senderId) return {};
       return this.$store.getters['contacts/getContact'](senderId);
     },
+    // CrmWare (i3m #73): a reply in an Instagram comment conversation (not a note).
+    isInstagramCommentReply() {
+      return this.isAnInstagramCommentConversation && !this.isPrivate;
+    },
+    instagramCommentTarget() {
+      return instagramCommentId(this.inReplyTo);
+    },
     shouldShowReplyToMessage() {
+      const supportsReplyTo = this.isInstagramCommentReply
+        ? !!this.instagramCommentTarget
+        : this.inboxHasFeature(INBOX_FEATURES.REPLY_TO);
       return (
         this.inReplyTo?.id &&
         !this.isPrivate &&
-        this.inboxHasFeature(INBOX_FEATURES.REPLY_TO) &&
+        supportsReplyTo &&
         !this.is360DialogWhatsAppChannel &&
         !this.copilot.isActive.value
       );
@@ -333,6 +347,11 @@ export default {
     isReplyButtonDisabled() {
       if (this.isEditorDisabled) return true;
       if (this.isATwitterInbox) return true;
+      if (
+        this.isInstagramCommentReply &&
+        (!this.instagramCommentTarget || !this.commentDestination)
+      )
+        return true;
       if (this.hasAttachments || this.hasRecordedAudio) return false;
 
       return (
@@ -1167,6 +1186,17 @@ export default {
       this.attachedFiles = attachments;
     },
     setReplyToInPayload(payload) {
+      if (this.isInstagramCommentReply) {
+        return {
+          ...payload,
+          contentAttributes: {
+            ...payload.contentAttributes,
+            in_reply_to: this.inReplyTo?.id,
+            i3m_comentario: this.instagramCommentTarget,
+            i3m_destino: this.commentDestination,
+          },
+        };
+      }
       if (this.inReplyTo?.id) {
         return {
           ...payload,
@@ -1298,6 +1328,7 @@ export default {
         this.conversationId
       );
 
+      this.commentDestination = '';
       this.inReplyTo = this.currentChat?.messages?.find(message => {
         if (message.id === replyToMessageId) {
           return true;
@@ -1419,6 +1450,41 @@ export default {
           :message="inReplyTo"
           @dismiss="resetReplyToMessage"
         />
+        <div
+          v-if="shouldShowReplyToMessage && isInstagramCommentReply"
+          data-test-id="instagram-comment-destination"
+          class="flex items-center gap-2 mt-2 text-xs"
+        >
+          <span>{{
+            $t('CONVERSATION.REPLYBOX.INSTAGRAM_COMMENT.DESTINATION')
+          }}</span>
+          <button
+            type="button"
+            data-test-id="instagram-comment-public"
+            class="px-2 py-1 rounded-md"
+            :class="
+              commentDestination === 'publica'
+                ? 'bg-n-brand text-white'
+                : 'bg-n-slate-9/10'
+            "
+            @click="commentDestination = 'publica'"
+          >
+            {{ $t('CONVERSATION.REPLYBOX.INSTAGRAM_COMMENT.PUBLIC') }}
+          </button>
+          <button
+            type="button"
+            data-test-id="instagram-comment-private"
+            class="px-2 py-1 rounded-md"
+            :class="
+              commentDestination === 'privada'
+                ? 'bg-n-brand text-white'
+                : 'bg-n-slate-9/10'
+            "
+            @click="commentDestination = 'privada'"
+          >
+            {{ $t('CONVERSATION.REPLYBOX.INSTAGRAM_COMMENT.PRIVATE') }}
+          </button>
+        </div>
         <EmojiIconPicker
           v-if="showEmojiPicker"
           v-on-clickaway="hideEmojiPicker"

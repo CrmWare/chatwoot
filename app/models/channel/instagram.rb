@@ -73,13 +73,28 @@ class Channel::Instagram < ApplicationRecord
   rescue Instagram::ConnectionError, Instagram::UnifiedLoginService::Error => e
     raise unless self.class.comments_enabled?
 
-    Rails.logger.warn("Instagram comments subscription unavailable for channel #{id}: #{e.message}")
+    Rails.logger.warn("Instagram comments subscription unavailable for channel #{id}: #{e.class}")
     subscribe_webhook_fields!(MESSAGING_WEBHOOK_FIELDS)
   end
 
   # Strict variant: raises when the `comments` field cannot be subscribed.
   def subscribe_comments!
     subscribe_webhook_fields!(MESSAGING_WEBHOOK_FIELDS + COMMENT_WEBHOOK_FIELDS)
+  end
+
+  # CrmWare (i3m #73): drops `comments` and keeps the direct-message fields subscribed.
+  def unsubscribe_comments!
+    subscribe_webhook_fields!(MESSAGING_WEBHOOK_FIELDS)
+  end
+
+  # CrmWare (i3m #73): the caption and the link of a post, cached for 10 minutes. A failed read
+  # returns nil and is not cached.
+  def comment_media(media_id)
+    return if media_id.blank?
+
+    Rails.cache.fetch("crmware:instagram:media:#{id}:#{media_id}", expires_in: 10.minutes, skip_nil: true) do
+      fetch_comment_media(media_id)
+    end
   end
 
   def unsubscribe
@@ -122,6 +137,18 @@ class Channel::Instagram < ApplicationRecord
   end
 
   private
+
+  def fetch_comment_media(media_id)
+    response = HTTParty.get("#{base_uri}/#{media_id}", query: { fields: 'caption,permalink', access_token: access_token }, timeout: 10)
+    parsed = response.parsed_response
+    return { 'caption' => parsed['caption'], 'permalink' => parsed['permalink'] } if response.success? && parsed.is_a?(Hash) && parsed['error'].blank?
+
+    Rails.logger.warn("Instagram media read failed for channel #{id}: http #{response.code.to_i}")
+    nil
+  rescue StandardError => e
+    Rails.logger.warn("Instagram media read failed for channel #{id}: #{e.class}")
+    nil
+  end
 
   # ref https://developers.facebook.com/docs/instagram-platform/webhooks#enable-subscriptions
   def subscribe_webhook_fields!(fields)

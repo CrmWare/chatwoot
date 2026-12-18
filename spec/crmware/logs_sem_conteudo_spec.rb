@@ -575,4 +575,145 @@ RSpec.describe 'CrmWare logs without content or contact identifiers', :aggregate
       expect_clean_log
     end
   end
+
+  # CrmWare (i3m #73): Instagram comments, the post caption, the private reply, a handover code in an
+  # outgoing text and the Meta error stay out of the logs.
+  describe 'Instagram comments' do
+    let(:markers) do
+      { comment: 'ZQXCOM-1 qual o preço?', caption: 'ZQXLEG-2 Ref. IM1-26', private: 'ZQXPRI-3 resposta privada', code: 'Código: ZQXCOD-4' }
+    end
+    let(:ig_channel) { create(:channel_instagram, account: account, instagram_id: 'ig-business-comentarios') }
+    let(:ig_inbox) { ig_channel.inbox }
+    let(:agent) { create(:user, account: account, role: :agent) }
+    let(:meta_refusal) { { error: { message: meta_marker, type: 'IGApiException', code: 551 } }.to_json }
+
+    around { |example| with_instagram_comments_enabled { example.run } }
+
+    def graph = 'https://graph.instagram.com/v22.0'
+    def json_headers = { 'Content-Type' => 'application/json' }
+
+    def stub_comment_state(comment_id)
+      stub_request(:get, "#{graph}/#{comment_id}").with(query: hash_including(fields: 'hidden,timestamp'))
+                                                  .to_return(status: 200, headers: json_headers,
+                                                             body: { id: comment_id, hidden: false, timestamp: 1.hour.ago.utc.iso8601 }.to_json)
+    end
+
+    def comment_body(comment_id)
+      {
+        object: 'instagram',
+        entry: [{
+          id: ig_channel.instagram_id, time: Time.current.to_i,
+          changes: [{ field: 'comments',
+                      value: { from: { id: sender_marker, username: sender_marker }, media: { id: 'media-teste', media_product_type: 'FEED' },
+                               id: comment_id, text: markers[:comment] } }]
+        }]
+      }.to_json
+    end
+
+    def receive_comment
+      stub_comment_state('comment-teste')
+      stub_request(:get, "#{graph}/media-teste").with(query: hash_including(fields: 'caption,permalink'))
+                                                .to_return(status: 200, headers: json_headers,
+                                                           body: { id: 'media-teste', caption: markers[:caption],
+                                                                   permalink: 'https://www.instagram.com/p/zqx/' }.to_json)
+      signed_post('/webhooks/instagram', comment_body('comment-teste'))
+      perform_enqueued_jobs(only: Webhooks::InstagramEventsJob)
+      create(:inbox_member, user: agent, inbox: ig_inbox)
+      ig_inbox.messages.find_by!(source_id: 'comment-teste')
+    end
+
+    def reply_to(comment, content, destino)
+      post "/api/v1/accounts/#{account.id}/conversations/#{comment.conversation.display_id}/messages",
+           params: { content: content, private: false, content_attributes: { i3m_destino: destino, i3m_comentario: comment.source_id } },
+           headers: agent.create_new_auth_token, as: :json
+      perform_enqueued_jobs(only: SendReplyJob)
+      comment.conversation.messages.outgoing.reorder(:id).last
+    end
+
+    it 'keeps the comment and the caption in the message and out of the logs' do
+      comment = receive_comment
+
+      expect(response).to have_http_status(:ok)
+      expect(comment.content).to eq(markers[:comment])
+      expect(comment.content_attributes['instagram_media_caption']).to eq(markers[:caption])
+      expect(log).to include('Performing Webhooks::InstagramEventsJob').and include('Instagram Events Job Comment')
+      expect_clean_log
+    end
+
+    it 'sends a private reply without logging it' do
+      comment = receive_comment
+      stub_request(:post, %r{graph\.instagram\.com/v22\.0/ig-business-comentarios/messages})
+        .to_return(status: 200, headers: json_headers, body: { recipient_id: sender_marker, message_id: 'mid-zqx-privada' }.to_json)
+
+      message = reply_to(comment, markers[:private], 'privada')
+
+      expect(message).to have_attributes(content: markers[:private], source_id: 'mid-zqx-privada')
+      expect(log).to include('Performing SendReplyJob')
+      expect_clean_log
+    end
+
+    it 'logs a refused public reply carrying a code with the error code only' do
+      comment = receive_comment
+      stub_request(:post, %r{graph\.instagram\.com/v22\.0/comment-teste/replies})
+        .to_return(status: 400, headers: json_headers, body: meta_refusal)
+
+      message = reply_to(comment, markers[:code], 'publica')
+
+      expect(message.external_error).to eq('i3m:recusa:551')
+      expect(log).to match(/Instagram comment reply refused.*\b551\b/)
+      expect_clean_log
+    end
+
+    it 'logs a refused private reply with the error code only' do
+      comment = receive_comment
+      stub_request(:post, %r{graph\.instagram\.com/v22\.0/ig-business-comentarios/messages})
+        .to_return(status: 400, headers: json_headers, body: meta_refusal)
+
+      message = reply_to(comment, markers[:private], 'privada')
+
+      expect(message.external_error).to eq('i3m:recusa:551')
+      expect(log).to match(/Instagram comment reply refused.*\b551\b/)
+      expect_clean_log
+    end
+
+    it 'logs an unavailable comment state without the Meta error' do
+      comment = receive_comment
+      stub_request(:get, "#{graph}/comment-teste").with(query: hash_including(fields: 'hidden,timestamp'))
+                                                  .to_return(status: 500, headers: json_headers,
+                                                             body: { error: { message: meta_marker, code: 2 } }.to_json)
+
+      get "/api/v1/accounts/#{account.id}/conversations/#{comment.conversation.display_id}/instagram_comments/comment-teste",
+          headers: agent.create_new_auth_token, as: :json
+
+      expect(response.parsed_body['estado']).to eq('indisponivel')
+      expect(log).to match(/Instagram comment state unavailable.*\b2\b/)
+      expect_clean_log
+    end
+
+    it 'logs a refused comments subscription without the Meta error' do
+      unified = create(:channel_instagram, account: account, instagram_id: 'ig-unificado', auth_type: :unified_login)
+      stub_request(:post, %r{graph\.facebook\.com/v22\.0/ig-unificado/subscribed_apps})
+        .with(query: hash_including(subscribed_fields: 'messages,message_reactions,messaging_seen,comments'))
+        .to_return(status: 400, headers: json_headers, body: { error: { message: meta_marker, code: 200 } }.to_json)
+      stub_request(:post, %r{graph\.facebook\.com/v22\.0/ig-unificado/subscribed_apps})
+        .with(query: hash_including(subscribed_fields: 'messages,message_reactions,messaging_seen'))
+        .to_return(status: 200, headers: json_headers, body: { success: true }.to_json)
+
+      unified.subscribe!
+
+      expect(log).to match(/Instagram comments subscription unavailable for channel #{unified.id}/)
+      expect_clean_log
+    end
+
+    it 'runs the subscription task without the Meta error in the log or the output' do
+      stub_request(:post, %r{graph\.instagram\.com/v22\.0/ig-business-comentarios/subscribed_apps})
+        .to_return(status: 400, headers: json_headers, body: { error: { message: meta_marker, code: 200 } }.to_json)
+      Rake::Task['instagram:resubscribe_comments'].reenable
+
+      expect { Rake::Task['instagram:resubscribe_comments'].invoke(ig_inbox.id.to_s) }
+        .to output(satisfy { |out| out.include?('Need reconnection') && out !~ /zqx/i }).to_stdout
+      expect(log).to match(/Instagram channel ##{ig_channel.id} cannot receive comments/)
+      expect_clean_log
+    end
+  end
 end

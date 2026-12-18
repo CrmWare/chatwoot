@@ -319,6 +319,11 @@
       "SEND": "Enviar",
       "CREATE": "Adicionar nota",
       "INSERT_READ_MORE": "Ler mais",
+      "INSTAGRAM_COMMENT": {
+        "DESTINATION": "Responder como:",
+        "PUBLIC": "Pública",
+        "PRIVATE": "Mensagem privada"
+      },
       "DISMISS_REPLY": "Descartar resposta",
       "REPLYING_TO": "Em resposta a:",
       "TIP_EMOJI_ICON": "Mostrar selecionador de emojis",

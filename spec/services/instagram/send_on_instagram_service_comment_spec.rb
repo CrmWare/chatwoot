@@ -13,7 +13,15 @@ describe Instagram::SendOnInstagramService do
                           additional_attributes: { 'type' => 'instagram_comment', 'instagram_media_id' => 'media-1' })
   end
 
+  # CrmWare (i3m #73): every reply names its destination and target, and the comment state is read first.
+  let(:target) { { 'i3m_destino' => 'publica', 'i3m_comentario' => 'comment-1' } }
+  let(:visible_state) do
+    instance_double(HTTParty::Response, success?: true,
+                                        parsed_response: { 'id' => 'comment-1', 'hidden' => false, 'timestamp' => 1.hour.ago.utc.iso8601 })
+  end
+
   before do
+    allow(HTTParty).to receive(:get).and_return(visible_state)
     # The incoming comment we are replying to.
     create(:message, message_type: 'incoming', inbox: inbox, account: account, conversation: conversation,
                      source_id: 'comment-1',
@@ -22,7 +30,7 @@ describe Instagram::SendOnInstagramService do
   end
 
   describe '#perform on a comment conversation' do
-    it 'replies publicly to the latest comment via the Comments API' do
+    it 'replies publicly to the explicit target via the Comments API' do
       reply_response = instance_double(
         HTTParty::Response,
         :success? => true,
@@ -31,7 +39,7 @@ describe Instagram::SendOnInstagramService do
       allow(HTTParty).to receive(:post).and_return(reply_response)
 
       outgoing = create(:message, message_type: 'outgoing', content: 'Obrigado pelo comentário!',
-                                  inbox: inbox, account: account, conversation: conversation)
+                                  inbox: inbox, account: account, conversation: conversation, content_attributes: target)
       described_class.new(message: outgoing).perform
 
       expect(HTTParty).to have_received(:post)
@@ -44,22 +52,24 @@ describe Instagram::SendOnInstagramService do
       error_response = instance_double(
         HTTParty::Response,
         :success? => false,
+        :code => 400,
         :parsed_response => error_body
       )
       allow(HTTParty).to receive(:post).and_return(error_response)
 
       outgoing = create(:message, message_type: 'outgoing', content: 'Obrigado!',
-                                  inbox: inbox, account: account, conversation: conversation)
+                                  inbox: inbox, account: account, conversation: conversation, content_attributes: target)
       described_class.new(message: outgoing).perform
 
       expect(outgoing.reload.status).to eq 'failed'
+      expect(outgoing.external_error).to eq 'i3m:recusa:100'
     end
 
     it 'marks an attachment-only reply (blank content) as failed without calling the API' do
       allow(HTTParty).to receive(:post)
 
       outgoing = create(:message, message_type: 'outgoing', content: nil,
-                                  inbox: inbox, account: account, conversation: conversation)
+                                  inbox: inbox, account: account, conversation: conversation, content_attributes: target)
       described_class.new(message: outgoing).perform
 
       expect(HTTParty).not_to have_received(:post)
@@ -70,7 +80,7 @@ describe Instagram::SendOnInstagramService do
       allow(HTTParty).to receive(:post)
 
       outgoing = build(:message, message_type: 'outgoing', content: 'Veja a foto',
-                                 inbox: inbox, account: account, conversation: conversation)
+                                 inbox: inbox, account: account, conversation: conversation, content_attributes: target)
       attachment = outgoing.attachments.new(file_type: :image, account_id: account.id)
       attachment.file.attach(io: Rails.root.join('spec/assets/avatar.png').open, filename: 'avatar.png', content_type: 'image/png')
       outgoing.save!
@@ -87,33 +97,38 @@ describe Instagram::SendOnInstagramService do
       allow(HTTParty).to receive(:post).and_return(reply_response)
 
       outgoing = create(:message, message_type: 'outgoing', content: 'Obrigado!',
-                                  inbox: inbox, account: account, conversation: conversation)
+                                  inbox: inbox, account: account, conversation: conversation, content_attributes: target)
       described_class.new(message: outgoing.reload).perform
 
       expect(HTTParty).to have_received(:post).with('https://graph.facebook.com/v22.0/comment-1/replies', hash_including(:body))
     end
 
-    it 'replies to the latest comment that existed when composed, ignoring older and newer ones' do
+    it 'replies to the explicit target, ignoring older and newer comments' do
       reply_response = instance_double(HTTParty::Response, :success? => true, :parsed_response => { 'id' => 'reply-id' })
       allow(HTTParty).to receive(:post).and_return(reply_response)
 
-      # An older comment in the same grouped conversation (must not win over comment-1).
-      create(:message, message_type: 'incoming', inbox: inbox, account: account, conversation: conversation,
-                       source_id: 'comment-0', created_at: 2.minutes.ago,
-                       content_attributes: { 'type' => 'instagram_comment', 'instagram_comment_id' => 'comment-0',
-                                             'instagram_media_id' => 'media-1' })
+      %w[comment-0 comment-2].each do |id|
+        create(:message, message_type: 'incoming', inbox: inbox, account: account, conversation: conversation, source_id: id,
+                         content_attributes: { 'type' => 'instagram_comment', 'instagram_comment_id' => id, 'instagram_media_id' => 'media-1' })
+      end
+
+      outgoing = create(:message, message_type: 'outgoing', content: 'Resposta',
+                                  inbox: inbox, account: account, conversation: conversation, content_attributes: target)
+      described_class.new(message: outgoing).perform
+
+      expect(HTTParty).to have_received(:post).with('https://graph.instagram.com/v22.0/comment-1/replies', hash_including(:body)).once
+    end
+
+    # CrmWare (i3m #73): the PR answered the latest comment when no target was given; the fork never does.
+    it 'never replies to the latest comment when no target is given' do
+      allow(HTTParty).to receive(:post)
 
       outgoing = create(:message, message_type: 'outgoing', content: 'Resposta',
                                   inbox: inbox, account: account, conversation: conversation)
-      # A newer comment arrives while the reply sits in the SendReplyJob queue.
-      create(:message, message_type: 'incoming', inbox: inbox, account: account, conversation: conversation,
-                       source_id: 'comment-2', created_at: outgoing.created_at + 1.minute,
-                       content_attributes: { 'type' => 'instagram_comment', 'instagram_comment_id' => 'comment-2',
-                                             'instagram_media_id' => 'media-1' })
-
       described_class.new(message: outgoing).perform
 
-      expect(HTTParty).to have_received(:post).with('https://graph.instagram.com/v22.0/comment-1/replies', hash_including(:body))
+      expect(HTTParty).not_to have_received(:post)
+      expect(outgoing.reload).to have_attributes(status: 'failed', external_error: 'i3m:destino_em_falta')
     end
   end
 end

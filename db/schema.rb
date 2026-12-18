@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.1].define(version: 2026_11_16_211055) do
+ActiveRecord::Schema[7.1].define(version: 2026_12_18_100000) do
   # These extensions should be enabled to support this database
   enable_extension "pg_stat_statements"
   enable_extension "pg_trgm"
@@ -1176,6 +1176,16 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_16_211055) do
     t.datetime "updated_at", null: false
     t.index ["copilot_run_id", "call_id"], name: "index_copilot_tool_calls_on_copilot_run_id_and_call_id", unique: true
     t.index ["status"], name: "index_copilot_tool_calls_running", where: "((status)::text = 'running'::text)"
+  end
+
+  create_table "crmware_instagram_private_replies", force: :cascade do |t|
+    t.bigint "inbox_id", null: false
+    t.string "comment_id", null: false
+    t.bigint "message_id", null: false
+    t.string "estado", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["inbox_id", "comment_id"], name: "index_crmware_ig_private_replies_on_inbox_and_comment", unique: true
   end
 
   create_table "csat_survey_responses", force: :cascade do |t|

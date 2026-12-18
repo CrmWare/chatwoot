@@ -1,4 +1,5 @@
 import { INBOX_TYPES, isVoiceCallEnabled } from 'dashboard/helper/inbox';
+import { MESSAGE_TYPE } from 'shared/constants/messages';
 
 export const INBOX_FEATURES = {
   REPLY_TO: 'replyTo',
@@ -25,6 +26,31 @@ export const INBOX_FEATURE_MAP = {
     INBOX_TYPES.TIKTOK,
     INBOX_TYPES.API,
   ],
+};
+
+// CrmWare (i3m #73): Instagram post comments live in their own conversations. Reply-to is offered
+// there only over incoming comments, and the reply names its target and destination.
+export const INSTAGRAM_COMMENT_TYPE = 'instagram_comment';
+
+export const isInstagramCommentConversation = (inbox, conversation) =>
+  inbox?.channel_type === INBOX_TYPES.INSTAGRAM &&
+  conversation?.additional_attributes?.type === INSTAGRAM_COMMENT_TYPE;
+
+// The Instagram id of an incoming comment (snake or camel case message), or null.
+export const instagramCommentId = message => {
+  if (!message || message.private) return null;
+  const messageType = message.messageType ?? message.message_type;
+  const attributes = message.contentAttributes ?? message.content_attributes;
+  if (messageType !== MESSAGE_TYPE.INCOMING) return null;
+  if (attributes?.type !== INSTAGRAM_COMMENT_TYPE) return null;
+  return (
+    attributes.instagramCommentId ?? attributes.instagram_comment_id ?? null
+  );
+};
+
+export const canReplyToMessage = (support, message) => {
+  if (support?.instagramComments) return !!instagramCommentId(message);
+  return !message?.private && !!support?.outgoing;
 };
 
 export default {
@@ -130,6 +156,9 @@ export default {
     },
     isAnInstagramChannel() {
       return this.channelType === INBOX_TYPES.INSTAGRAM;
+    },
+    isAnInstagramCommentConversation() {
+      return isInstagramCommentConversation(this.inbox, this.currentChat);
     },
     isATiktokChannel() {
       return this.channelType === INBOX_TYPES.TIKTOK;
