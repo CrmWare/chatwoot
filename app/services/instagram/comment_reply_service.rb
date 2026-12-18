@@ -11,6 +11,9 @@ class Instagram::CommentReplyService
   PRIVATE_REPLY_WINDOW = 7.days
   RATE_LIMIT_CODES = [4, 17, 32, 613].freeze
   TOKEN_CODES = [102, 190].freeze
+  # Meta's transient errors (1 API Unknown, 2 API Service): an answer with them proves the request was
+  # not accepted, so it is retried (controller ruling on review M2, over Decision 1's literal list).
+  TRANSIENT_CODES = [1, 2].freeze
   # Account-level permission errors come without a subcode; with one, Meta refuses this recipient.
   PERMISSION_CODES = [10, *200..299].freeze
   COMMENT_GONE_CODE = 100
@@ -174,7 +177,8 @@ class Instagram::CommentReplyService
   end
 
   def not_accepted?(code, subcode)
-    RATE_LIMIT_CODES.include?(code) || TOKEN_CODES.include?(code) || (PERMISSION_CODES.include?(code) && subcode.blank?)
+    [RATE_LIMIT_CODES, TOKEN_CODES, TRANSIENT_CODES].any? { |codes| codes.include?(code) } ||
+      (PERMISSION_CODES.include?(code) && subcode.blank?)
   end
 
   # A 100 alone proves nothing: only a read that no longer finds the comment, or finds it hidden, does.

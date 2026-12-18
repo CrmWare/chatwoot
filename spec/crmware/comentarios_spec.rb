@@ -432,7 +432,9 @@ RSpec.describe 'CrmWare Instagram comments', type: :request do
       {
         'a lost permission' => [400, 10],
         'an expired token' => [400, 190],
-        'a rate limit' => [429, 4]
+        'a rate limit' => [429, 4],
+        'a transient unknown API error' => [400, 1],
+        'a transient API service error' => [400, 2]
       }.each do |name, (status, code)|
         it "puts the job back in the queue after #{name}, without failing, and sends on the next run" do
           stub_state('comment-1')
