@@ -52,3 +52,24 @@ Para passar a uma tag nova: `git switch -c crmware/<tag-nova>-i3m <tag-nova>`, `
 - **Testes:** `spec/crmware/workflow_shape_test.sh` (forma exata, com `yq`) e `spec/crmware/workflow_mutations.sh` (28 mutações, todas detetadas); `actionlint` limpo.
 - **Reaplicar:** `git cherry-pick e5c1d35260 d5a09ddaaf 69cc926de8` e correr os dois scripts e o `actionlint`.
 - **Depois da primeira publicação:** confirmar que o pacote é privado (`gh api orgs/CrmWare/packages/container/chatwoot --jq .visibility`).
+
+## v4.20.1 — Comentários do Instagram com destino explícito, respostas privadas e estado do comentário (i3m #73)
+
+- **Ramo:** `crmware/comentarios-i3m`, a partir de `crmware/v4.20.1-i3m` (`69cc926de8`); o `crmware/v4.20.1-i3m` avançou para `3cc959bf0a` e a imagem é a tag `crmware-v4.20.1-i3m.2`.
+- **Base:** o PR upstream chatwoot/chatwoot#14791 (gestão de comentários de posts e reels), nos commits `768789a024`..`1e55d16d33` e no `16e6f77692` (#16851, citação externa entre conversas), seguidos dos commits do i3m.
+- **Commits do i3m (por esta ordem):**
+  1. `6f9ed75314` `feat(instagram): comments with explicit destination, private replies and comment state (i3m #73)`
+  2. `c54b5e9bfd` `fix(instagram): never resend a comment reply that may have reached Meta (i3m #73)`
+  3. `e438791b99` `fix(instagram): retry Meta's transient errors 1 and 2 on comment replies (i3m #73)`
+  4. `3cc959bf0a` `fix(instagram): lock the claim row and retry errors raised before the POST (i3m #73)`
+- **Porquê:** o i3m responde a comentários com uma resposta privada (uma por comentário, até 7 dias) e uma resposta pública curta, escolhendo o destino de forma explícita. O Chatwoot não pode reenviar uma resposta que possa já ter chegado à Meta.
+- **Ficheiros principais:**
+  - `app/services/instagram/comment_reply_service.rb` (envio da resposta pública ou privada, com reclamação prévia), `comment_state.rb`, `comment_text.rb`, `send_on_instagram_service.rb`;
+  - modelos e tabelas `crmware_instagram_private_replies` e `crmware_instagram_public_replies` (`app/models/crmware_instagram_{private,public}_reply.rb`, migração `db/migrate/20261218100000_create_crmware_instagram_private_replies.rb`), com chave única por comentário;
+  - `app/jobs/webhooks/instagram_events_job.rb`, `app/models/channel/instagram.rb`, `app/models/conversation.rb`, `app/controllers/webhooks/instagram_controller.rb`;
+  - `config/installation_config.yml`: `ENABLE_INSTAGRAM_CHANNEL_COMMENTS` (desligada por omissão);
+  - `lib/tasks/instagram_comments.rake`: `instagram:resubscribe_comments[INBOX_ID]` e `instagram:unsubscribe_comments[INBOX_ID]` (só o campo `comments`, mantendo as mensagens).
+- **Regras do i3m no envio:** os códigos 1 e 2 da Meta repetem-se só quando está provado que a resposta não foi aceite; um comentário só conta como apagado depois de duas respostas 100/33 e de uma leitura de controlo; erros antes do POST repetem-se com a linha de reclamação bloqueada.
+- **Spec:** `spec/crmware/comentarios_spec.rb` e `spec/crmware/comentarios_commit_spec.rb` (os commits acima, por esta ordem), mais as specs dos ficheiros tocados (`spec/services/instagram/`, `spec/models/channel/instagram_spec.rb`, `spec/controllers/webhooks/instagram_controller_spec.rb`, `spec/lib/tasks/rake/task_instagram_comments_spec.rb`). A `spec/crmware/logs_sem_conteudo_spec.rb` continua verde.
+- **Reaplicar:** sobre o ramo i3m da tag nova, `git cherry-pick` de `768789a024`..`1e55d16d33`, `16e6f77692` (se o upstream ainda não os tiver) e dos quatro commits do i3m; correr as specs acima.
+- **Implantação (ordem obrigatória):** imagem nova com `ENABLE_INSTAGRAM_CHANNEL_COMMENTS` desligada e `db:migrate`; depois o BDR do i3m com as migrações 048–056; só então ligar a configuração no Super Admin e correr `instagram:resubscribe_comments` para a caixa. Nunca subscrever `comments` numa conta antes de esta imagem estar no ar (a v4.20.1 original falha no evento de teste, upstream #15494). Reversão: `instagram:unsubscribe_comments` e desligar a configuração.
